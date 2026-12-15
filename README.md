@@ -222,3 +222,13 @@ they are answered, run `diverge-ledger` as a client beside the daemon.
 ## License
 
 Apache-2.0. Diverge itself is MIT.
+
+## Example
+
+`examples/demo.jsonl` is a ledger built from the fixture frames in
+`tests/fixtures/`, signed with a throwaway key whose public half is
+`examples/demo.pub`:
+
+```bash
+diverge-ledger verify examples/demo.jsonl --pubkey examples/demo.pub
+```
