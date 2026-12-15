@@ -1,0 +1,8 @@
+{"added":{"id":1,"sender":{"kind":"account","issuer":"https://issuer.example","subject":"alice"},"receiver":{"kind":"agent","template":"aa11","index":1},"count":1}}
+{"added":{"id":2,"sender":{"kind":"agent","template":"aa11","index":1},"receiver":{"kind":"tool","template":"bb22","owner":"template"},"count":4}}
+{"added":{"id":3,"sender":{"kind":"account","issuer":"https://issuer.example","subject":"alice"},"receiver":{"kind":"agent","template":"aa11","index":2},"count":1}}
+"listed"
+{"changed":{"id":1,"sender":{"kind":"account","issuer":"https://issuer.example","subject":"alice"},"receiver":{"kind":"agent","template":"aa11","index":1},"count":2}}
+{"changed":{"id":2,"sender":{"kind":"agent","template":"aa11","index":1},"receiver":{"kind":"tool","template":"bb22","owner":"template"},"count":5}}
+{"added":{"id":4,"sender":{"kind":"tool","template":"bb22","owner":"template"},"receiver":{"kind":"agent","template":"aa11","index":1},"count":1}}
+{"removed":{"id":3,"sender":{"kind":"account","issuer":"https://issuer.example","subject":"alice"},"receiver":{"kind":"agent","template":"aa11","index":2},"count":1}}
