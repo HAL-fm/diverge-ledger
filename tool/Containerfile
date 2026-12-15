@@ -1,0 +1,11 @@
+# Sketch only: not built or tested. See "As a Diverge tool" in the README.
+FROM docker.io/library/rust:1-alpine AS build
+RUN apk add --no-cache build-base
+WORKDIR /build
+COPY . .
+RUN cargo build --release
+
+FROM docker.io/library/alpine
+COPY --from=build /build/target/release/diverge-ledger /usr/local/bin/diverge-ledger
+COPY tool/.diverge /.diverge
+ENTRYPOINT ["/usr/local/bin/diverge-ledger"]

@@ -1,0 +1,224 @@
+# diverge-ledger
+
+A provenance ledger for [Diverge](https://github.com/divergenetwork/Diverge)
+daemon events: it exports them as [CloudEvents 1.0](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md),
+hash-chains them, and signs each record, so anyone you give the ledger and
+the public key to can check it offline, without the daemon and without
+trusting whoever sent the file.
+
+Derived from an earlier ledger design that recorded activity as
+CloudEvents, extended here with a hash chain, signatures and offline
+verification.
+
+Status: early (0.1.0). Built against Diverge 1.0.4 (`diverge-sdk` pinned
+to `=1.0.4`).
+
+## What Diverge records, and what this adds
+
+A Diverge daemon keeps an *event graph* in Postgres. In Diverge an
+**event** is one edge of that graph:
+
+```json
+{"id": 7,
+ "sender":   {"kind": "account", "issuer": "https://issuer.example", "subject": "alice"},
+ "receiver": {"kind": "agent", "template": "<template id>", "index": 1},
+ "count": 3}
+```
+
+The daemon records an occurrence when a message is enqueued to an agent,
+an MCP tool call goes into a tool, or an MCP resource is read. The first
+occurrence adds the edge with `count: 1`; later ones raise the count. As
+the SDK's own documentation puts it, the graph says that an exchange
+happened and how often, **never what it carried**: no body, no arguments,
+no result, and **no time**. An edge is removed when its sender or its
+receiver is deleted.
+
+`events list` (the `diverge run events list` request) lists the edges and,
+with `--watch`, keeps sending every edge added, every count raised
+(`changed`) and every edge removed (`removed`).
+
+The graph is the daemon's own record. It carries no hashes and no
+signatures, and whoever administers the daemon's database can change it.
+`diverge-ledger` does not change that. It adds a second record, kept
+outside the daemon, of what the daemon *reported* and when this tool saw
+it, in a form a third party can check for tampering.
+
+## Design
+
+Each ledger is a JSONL file: one CloudEvent per line.
+
+```json
+{"specversion":"1.0","id":"demo-5","source":"urn:diverge-ledger:demo",
+ "type":"org.halfm.diverge.ledger.edge.superseded","subject":"edge:1",
+ "time":"2026-12-15T11:00:01.000Z","datacontenttype":"application/json",
+ "data":{"change":"changed","standing":"superseded",
+         "edge":{"id":1,"sender":{…},"receiver":{…},"count":2},
+         "previous_count":1,"supersedes":"demo-1"},
+ "ledgerseq":5,"ledgerprev":"sha256:…",
+ "ledgersig":{"alg":"Ed25519","kid":"…","key":"<base64>","sig":"<base64>"}}
+```
+
+- **Chain.** `ledgerseq` counts from 0. `ledgerprev` is `sha256:` and the
+  hex SHA-256 of the previous record's *content*. The content is the
+  record without `ledgersig`, written as canonical JSON: compact, with
+  every object key sorted at every depth. This is the same rule Diverge
+  uses for its template ids. The first record names 64 zeros.
+- **Signature.** Ed25519 over the same content bytes, so it covers the
+  sequence number, the previous hash and the data. Every record carries
+  the public key and its key id; the whole ledger uses one key.
+- **Time** is when the ledger tool observed the frame, not when the
+  exchange happened. Diverge events carry no time.
+
+### Record types and standings
+
+| `type` | `data.standing` | meaning |
+|---|---|---|
+| `…ledger.genesis` | | first record: ledger name, daemon label, Diverge version |
+| `…ledger.edge.observed` | `current` | an edge seen for the first time |
+| `…ledger.edge.superseded` | `superseded` | the edge again with its count raised; `supersedes` names the record it replaces, `previous_count` the count before |
+| `…ledger.edge.revoked` | `revoked` | the daemon sent `removed`: the edge's sender or receiver was deleted |
+| `…ledger.edge.absent` | `absent` | a fresh complete listing no longer has an edge the ledger held as live: it went while nothing was watching |
+| `…ledger.listed` | | the daemon said the listing is whole |
+| `…ledger.closed` | | the export ended, with why |
+
+Superseded and revoked are kept apart on purpose. A superseded record was
+replaced by a later state of the same edge, and the edge still exists. A
+revoked edge is gone, and with it every earlier record of it. `absent`
+is separate from `revoked` because the ledger did not see the removal. It
+only saw that the edge was missing later.
+
+The ledger is append-only. An earlier record is never rewritten; a later
+record says what became of it. A frame that repeats what the ledger
+already holds adds nothing. If a count ever goes down, or an edge's
+parties change, the record is marked with `anomaly`, and `verify`
+reports it as a warning. The daemon says neither can happen.
+
+## Install
+
+```bash
+cargo build --release
+# target/release/diverge-ledger
+```
+
+## Use
+
+```bash
+# 1. A ledger key of its own (owner-only file, never overwritten)
+diverge-ledger keygen --out ledger.key
+diverge-ledger pubkey --key ledger.key        # base64 public key, to publish
+
+# 2a. From a daemon, as an identity signed in on this host (see Diverge's
+#     own login). Snapshot once:
+diverge-ledger export --ledger demo.jsonl --key ledger.key --name demo \
+  --address <daemon-host>:14980 --issuer <issuer> --subject <subject>
+
+#     Or keep watching and record changes as they come, for an hour:
+diverge-ledger export --ledger demo.jsonl --key ledger.key --name demo \
+  --address <daemon-host>:14980 --issuer <issuer> --subject <subject> \
+  --watch --seconds 3600
+
+# 2b. From frames printed by the CLI, or captured earlier:
+diverge run events list --watch | diverge-ledger export --ledger demo.jsonl \
+  --key ledger.key --name demo --from-frames -
+
+# 3. Verify offline, anywhere, with the published public key
+diverge-ledger verify demo.jsonl --pubkey <base64 public key>
+diverge-ledger verify demo.jsonl --pubkey pubkey.txt --json
+```
+
+Exporting again into an existing ledger continues its chain. First it
+checks that the ledger still verifies under the same key, and refuses to
+append if it does not. Every daemon connection starts with a fresh
+listing, so edges that disappeared in between are recorded as `absent`.
+With `--from-frames`, pass `--new-listing` when the frames begin a fresh
+listing.
+
+The account needs the `list` grant over events; without it the daemon
+answers `forbidden` and nothing is recorded.
+
+`verify` exits non-zero on the first failure and names the line. On
+success it prints the key, the head hash and each edge's standing at the
+end of the ledger.
+
+## Trust model
+
+What a verified ledger proves:
+
+- **Integrity and order.** No record was altered, removed from the
+  middle, inserted or reordered since it was signed.
+- **Authorship, if the key is trusted.** If the verifier got the public
+  key from a source it trusts (published by the ledger's keeper, say),
+  the records were written by the holder of that key. Without
+  `--pubkey`, `verify` checks only that the ledger is consistent with the
+  key written inside it, and says so in a warning.
+- **Standings follow from the records.** Superseded, revoked and absent
+  are checked against the ledger's own history.
+
+What it does not prove:
+
+- **That the daemon told the truth.** The ledger records what the daemon
+  reported to this client. A daemon that lies, or leaves edges out, gives
+  a faithfully signed record of the lie. The ledger makes later changes
+  to *the exported history* detectable; it does not make the daemon's
+  record authoritative.
+- **That nothing was left out at the end.** Cutting records off the tail
+  leaves a shorter chain that still verifies. To detect that, publish
+  the head hash (and the record count) somewhere the ledger's keeper
+  cannot rewrite, for example a signed note or a public timestamp.
+- **When something happened on the daemon.** Times are observation
+  times.
+- **Completeness between observations.** Without `--watch`, changes
+  between two snapshots are visible only as their net effect, and a
+  removal only as `absent`.
+- **Anything about content.** Events carry no message bodies, so neither
+  does the ledger.
+
+The ledger signing key is separate from any Diverge identity. Keep it
+private; anyone holding it can write a ledger that verifies under it.
+
+### Ed25519 and Diverge's ML-DSA-87 keys
+
+Diverge 1.0.4 identity keys are ML-DSA-87 (FIPS 204), a post-quantum
+signature scheme. They *could* sign ledger records, and that would tie a
+ledger to an identity the daemon and its issuer already know. This
+version uses Ed25519 instead, for three reasons:
+
+1. The SDK keeps an identity's private key for the handshake and proofs
+   to the issuer and offers no general signing operation. Using it would
+   mean reading the key file directly.
+2. An identity key is bound to its refresh token and replaced when it is
+   lost or rekeyed. A ledger key should outlive that, because old
+   records must stay verifiable under the key that signed them.
+3. ML-DSA-87 signatures are about 4.6 KB and public keys about 2.6 KB,
+   against 64 and 32 bytes for Ed25519. On a long ledger that adds up.
+
+The signature block names its `alg`, so an ML-DSA-87 option can be added
+later without changing the record shape. Note that Ed25519 is not
+post-quantum.
+
+## As a Diverge tool
+
+A Diverge *tool* is a container image whose `/.diverge/DIVERGE.md`
+declares `"type": "tool"`, and it is published to the Diverge registry as
+an image. `tool/` sketches that packaging: a `DIVERGE.md` and a
+`Containerfile`. It is **not built or tested**. A tool reaches its daemon
+through the container proxy, as the tool, not as an account holding
+`list` over events. Whether a tool can be granted that, and how the
+ledger and its key would be kept on a volume, are open questions. Until
+they are answered, run `diverge-ledger` as a client beside the daemon.
+
+## Limitations
+
+- Only `events list` is recorded. Tool logs and agent logs, which do
+  carry calls and times, are not.
+- One signing key per ledger; no key rotation.
+- Not tested against a live daemon yet. The daemon path uses
+  `diverge-sdk` 1.0.4's own dial, handshake and `events list` client. The
+  frame parsing, recording, chaining, signing and verification are tested
+  with fixture frames in the form the CLI prints.
+- Verification is by this program only. The canonical form is simple
+  enough to reimplement, but no second implementation exists yet.
+
+## License
+
+Apache-2.0. Diverge itself is MIT.

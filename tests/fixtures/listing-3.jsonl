@@ -1,0 +1,3 @@
+{"added":{"id":1,"sender":{"kind":"account","issuer":"https://issuer.example","subject":"alice"},"receiver":{"kind":"agent","template":"aa11","index":1},"count":2}}
+{"added":{"id":4,"sender":{"kind":"tool","template":"bb22","owner":"template"},"receiver":{"kind":"agent","template":"aa11","index":1},"count":1}}
+"listed"
