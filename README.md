@@ -6,8 +6,8 @@ hash-chains them, and signs each record, so anyone you give the ledger and
 the public key to can check it offline, without the daemon and without
 trusting whoever sent the file.
 
-Status: early (0.1.0). Built against Diverge 1.0.4 (`diverge-sdk` pinned
-to `=1.0.4`).
+Status: early (0.1.0). Built against Diverge 1.0.5 (`diverge-sdk` pinned
+to `=1.0.5`).
 
 ## What Diverge records, and what this adds
 
@@ -291,7 +291,7 @@ they are answered, run `diverge-ledger` as a client beside the daemon.
   logs are not.
 - One signing key per ledger; no key rotation.
 - Not tested against a live daemon yet. The daemon path uses
-  `diverge-sdk` 1.0.4's own dial, handshake, `events list` and `logs` clients. The
+  `diverge-sdk` 1.0.5's own dial, handshake, `events list` and `logs` clients. The
   frame parsing, recording, chaining, signing and verification are tested
   with fixture frames in the form the CLI prints.
 - Verification is by this program only. The canonical form is simple

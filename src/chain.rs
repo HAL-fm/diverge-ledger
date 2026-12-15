@@ -137,7 +137,7 @@ pub fn genesis(ledger: &str, time: &str, daemon: Option<&str>) -> Record {
         "genesis",
         None,
         time,
-        json!({ "ledger": ledger, "daemon": daemon, "diverge": "1.0.4", "hash": "sha256-canonical-json" }),
+        json!({ "ledger": ledger, "daemon": daemon, "diverge": "1.0.5", "hash": "sha256-canonical-json" }),
     )
 }
 
