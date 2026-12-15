@@ -141,6 +141,11 @@ pub fn genesis(ledger: &str, time: &str, daemon: Option<&str>) -> Record {
     )
 }
 
+/// A record of one tool log entry.
+pub fn tool_log(ledger: &str, seq: u64, prev: &str, time: &str, entry_type: &str, subject: String, data: Value) -> Record {
+    base(ledger, seq, prev, &crate::logs::type_suffix(entry_type), Some(subject), time, data)
+}
+
 /// A record of one observation of one edge.
 #[allow(clippy::too_many_arguments)]
 pub fn edge(

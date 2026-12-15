@@ -23,6 +23,13 @@ use ed25519_dalek::SigningKey;
 use crate::chain::{self, Record, Standing};
 use crate::frames::{Change, DivergeEvent, Frame};
 
+/// One recorded tool log entry.
+#[derive(Debug, Clone)]
+pub struct LoggedEntry {
+    pub entry_sha256: String,
+    pub record_id: String,
+}
+
 /// What the ledger last said of one edge.
 #[derive(Debug, Clone)]
 struct Known {
@@ -39,6 +46,8 @@ pub struct Recorder {
     known: BTreeMap<u64, Known>,
     /// Edges listed since the last `listed`, while a listing is open.
     listing: Option<BTreeSet<u64>>,
+    /// Per tool: the entries recorded, by logs_index.
+    logs: BTreeMap<String, BTreeMap<u64, LoggedEntry>>,
     key: SigningKey,
 }
 
@@ -49,7 +58,7 @@ impl Recorder {
         chain::sign(&mut genesis, &key)?;
         let prev_hash = chain::record_hash(&genesis)?;
         Ok((
-            Recorder { ledger: ledger.into(), next_seq: 1, prev_hash, known: BTreeMap::new(), listing: Some(BTreeSet::new()), key },
+            Recorder { ledger: ledger.into(), next_seq: 1, prev_hash, known: BTreeMap::new(), listing: Some(BTreeSet::new()), logs: BTreeMap::new(), key },
             genesis,
         ))
     }
@@ -62,6 +71,7 @@ impl Recorder {
             return Err("the key is not the one this ledger is signed with".into());
         }
         Ok(Recorder {
+            logs: state.logs,
             ledger: ledger.into(),
             next_seq: last.ledgerseq + 1,
             prev_hash: chain::record_hash(last)?,
@@ -171,4 +181,49 @@ impl Recorder {
 
 fn keys_public(key: &SigningKey) -> String {
     crate::keys::public_b64(&key.verifying_key())
+}
+
+impl Recorder {
+    /// Record tool log frames for the tool `tool` (its reference).
+    /// An entry already recorded with the same digest adds nothing; one
+    /// recorded with a different digest is an error, since a log entry
+    /// never changes.
+    pub fn apply_logs(&mut self, tool: &serde_json::Value, frames: &[crate::logs::LogFrame], include_content: bool, time: &str) -> Result<Vec<Record>, String> {
+        let mut out = Vec::new();
+        let key = crate::logs::tool_key(tool)?;
+        for frame in frames {
+            match frame {
+                crate::logs::LogFrame::Item { kind, entry } => {
+                    if kind != "tool" {
+                        return Err(format!("a {kind} log entry: only tool logs are recorded"));
+                    }
+                    let built = crate::logs::record_data(tool, entry, include_content)?;
+                    let digest = built.data["entry_sha256"].as_str().expect("digest").to_string();
+                    if let Some(seen) = self.logs.get(&key).and_then(|m| m.get(&built.logs_index)) {
+                        if seen.entry_sha256 == digest {
+                            continue;
+                        }
+                        return Err(format!(
+                            "tool log entry {} was recorded as {} and now reads {}: a log entry never changes",
+                            built.logs_index, seen.record_id, digest
+                        ));
+                    }
+                    let subject = format!("tool-log:{}:{}", key_digest(&key), built.logs_index);
+                    let record = chain::tool_log(&self.ledger, self.next_seq, &self.prev_hash, time, &built.entry_type, subject, built.data);
+                    let record = self.seal(record)?;
+                    self.logs.entry(key.clone()).or_default().insert(built.logs_index, LoggedEntry { entry_sha256: digest, record_id: record.id.clone() });
+                    out.push(record);
+                }
+                crate::logs::LogFrame::Watch => {}
+                crate::logs::LogFrame::Forbidden => return Err("forbidden: the account holds no `logs` grant over this tool".into()),
+                crate::logs::LogFrame::Error(e) => return Err(format!("the daemon answered an error: {e}")),
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn key_digest(key: &str) -> String {
+    use sha2::{Digest as _, Sha256};
+    hex::encode(&Sha256::digest(key.as_bytes())[..8])
 }

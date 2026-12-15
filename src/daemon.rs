@@ -29,6 +29,7 @@ pub struct Target {
 /// What the reader sends on.
 #[derive(Debug)]
 pub enum Item {
+    Log(crate::logs::LogFrame),
     Frame(Frame),
     /// The connection ended, with why.
     Ended(String),
@@ -74,6 +75,45 @@ pub async fn subscribe(target: Target, body: Option<String>, watch: bool, tx: mp
             break Ok(());
         }
         if listed && !watch {
+            break Ok(());
+        }
+    };
+    let _ = cancel.cancel().await;
+    outcome
+}
+
+/// Dial and read one `logs` request for a tool's log. Entries are sent
+/// on `tx` as printed-form frames. Returns when the read finishes, the
+/// receiver is dropped, or the caller stops listening.
+pub async fn subscribe_logs(target: Target, body: String, tx: mpsc::Sender<Item>) -> Result<(), String> {
+    use diverge_sdk::daemon::endpoints::logs;
+    let request: logs::client::request::Frame = serde_json::from_str(&body).map_err(|e| format!("the logs body is not valid: {e}"))?;
+    let identities = Identities::open(&target.root).await.map_err(|e| format!("identities: {e}"))?;
+    let presenter = Presenter::new(identities, Name { issuer: target.issuer.clone(), subject: target.subject.clone() }).expecting(None);
+    let (handle, run, _peer) = dial(&target.address, &presenter, diverge_sdk::daemon::endpoints::cancels)
+        .await
+        .map_err(|e| format!("dialling {}: {e:?}", target.address))?;
+    tokio::spawn(run);
+    let (mut stream, cancel) = logs::client::execute::execute(&handle, &request)
+        .await
+        .map_err(|e| format!("opening logs: {e:?}"))?;
+    let outcome = loop {
+        let next = tokio::select! {
+            next = stream.next() => next,
+            _ = tx.closed() => break Ok(()),
+        };
+        let Some(frame) = next else { break Ok(()) };
+        let frame = match frame {
+            Ok(frame) => frame,
+            Err(e) => break Err(format!("reading logs: {e:?}")),
+        };
+        let value = serde_json::to_value(&frame).map_err(|e| e.to_string())?;
+        let parsed = match crate::logs::parse_line(&value.to_string()) {
+            Ok(Some(parsed)) => parsed,
+            Ok(None) => continue,
+            Err(e) => break Err(e),
+        };
+        if tx.send(Item::Log(parsed)).await.is_err() {
             break Ok(());
         }
     };

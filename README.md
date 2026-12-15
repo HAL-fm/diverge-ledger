@@ -1,11 +1,10 @@
 # diverge-ledger
 
 A provenance ledger for [Diverge](https://github.com/divergenetwork/Diverge)
-daemon events: it exports them as [CloudEvents 1.0](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md),
+daemon events and tool logs: it exports them as [CloudEvents 1.0](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md),
 hash-chains them, and signs each record, so anyone you give the ledger and
 the public key to can check it offline, without the daemon and without
 trusting whoever sent the file.
-
 
 Status: early (0.1.0). Built against Diverge 1.0.4 (`diverge-sdk` pinned
 to `=1.0.4`).
@@ -137,6 +136,76 @@ answers `forbidden` and nothing is recorded.
 success it prints the key, the head hash and each edge's standing at the
 end of the ledger.
 
+## Tool logs
+
+Besides the event graph, a Diverge daemon keeps a log per tool: every
+call and resource read it routed into the tool, with the caller the
+daemon attested and the time the daemon kept each entry. One request,
+`logs`, reads it (`diverge run logs '<body>'`). Reading a tool's
+log needs the `logs` grant over tools. A log is removed with its
+subject, and a tool is deleted as soon as no agent has it, so a log is
+best exported while the tool still exists.
+
+`export-logs` records one tool's log into the **same** ledger as the
+events, in the same hash chain and under the same key. One chain keeps
+the order in which this tool observed everything, events and log entries
+alike, and leaves one head hash to publish. A parallel ledger would need
+its own head and could not show that order.
+
+```bash
+# from a daemon
+diverge-ledger export-logs --ledger demo.jsonl --key ledger.key \
+  --body '{"of":{"type":"tool","template":"<tool template id>","owner":"template"}}' \
+  --address <daemon-host>:14980 --issuer <issuer> --subject <subject>
+
+# keep recording new entries for an hour
+diverge-ledger export-logs --ledger demo.jsonl --key ledger.key --watch --seconds 3600 \
+  --body '{"of":{"type":"tool","template":"<tool template id>","owner":"template"}}' \
+  --address <daemon-host>:14980 --issuer <issuer> --subject <subject>
+
+# from frames printed by the CLI; --body only names the tool
+diverge run logs '{"of":{"type":"tool","template":"<tool template id>","owner":"template"}}' \
+  | diverge-ledger export-logs --ledger demo.jsonl --key ledger.key --from-frames - \
+      --body '{"of":{"type":"tool","template":"<tool template id>","owner":"template"}}'
+```
+
+Each entry becomes one record of type
+`io.github.diverge-ledger.tool_log.<entry type>`, for example
+`…tool_log.call` or `…tool_log.call_result`. Its `data` holds:
+
+- `tool`: the tool, by template and owner;
+- `entry`: `logs_index`, `created` (the daemon's time for the entry),
+  `type`, and who and what: `caller`, the called `name`, the `call` or
+  `read` an answer belongs to, and lifecycle details;
+- `entry_sha256`: the digest of the whole entry as the daemon reported
+  it;
+- `content_sha256`: the digest of each content member;
+- `content_included` and `content_omitted`.
+
+**Content is left out by default.** A tool log keeps call arguments, call
+and read results, errors, resource URIs, notifications and the bodies of
+requests the tool sent the daemon, and any of these can hold secrets or
+personal data. By default the ledger keeps only their SHA-256 digests,
+taken over canonical JSON. Someone who holds the content can later show
+that it matches. `--include-content` records the content itself; use it
+only for ledgers that will not be shared more widely than the log.
+
+An entry already recorded is skipped when it is read again, so
+overlapping reads and watches add nothing twice. If the same
+`logs_index` comes back with different contents, the export stops,
+because a log entry never changes.
+
+`verify` checks tool log records too. It checks that the type matches
+the entry type and the subject names the entry. It checks that each
+entry of a tool is recorded once, and that recorded content matches its
+digest while omitted content is absent. It pairs each call or read with
+its answer. It lists every call and read with the tool, the caller, the
+daemon's time, and the answer and its time. With `--json` the same list
+is under `tool_calls`.
+
+Agent logs and command logs use the same `logs` request but are not
+recorded yet. Agent logs carry conversation content.
+
 ## Trust model
 
 What a verified ledger proves:
@@ -150,6 +219,9 @@ What a verified ledger proves:
   key written inside it, and says so in a warning.
 - **Standings follow from the records.** Superseded, revoked and absent
   are checked against the ledger's own history.
+- **For tool log entries: which tool, by whom, and when the daemon
+  kept the entry,** as the daemon reported them, and how each call or
+  read was answered. Where content was recorded, it matches its digest.
 
 What it does not prove:
 
@@ -162,13 +234,22 @@ What it does not prove:
   leaves a shorter chain that still verifies. To detect that, publish
   the head hash (and the record count) somewhere the ledger's keeper
   cannot rewrite, for example a signed note or a public timestamp.
-- **When something happened on the daemon.** Times are observation
-  times.
+- **When something happened on the daemon, for events.** Event records
+  carry observation times, because events carry no time. Tool log
+  records carry the daemon's own `created` time for each entry, which
+  is still the daemon's word.
 - **Completeness between observations.** Without `--watch`, changes
   between two snapshots are visible only as their net effect, and a
   removal only as `absent`.
 - **Anything about content.** Events carry no message bodies, so neither
-  does the ledger.
+  does the ledger. Tool log content is left out by default. A digest
+  shows that content matches only to someone who has the content. For
+  short or guessable content, a digest can be checked by guessing, so
+  treat digests of sensitive values as sensitive too.
+- **That a tool log is complete.** Entries the exporter never read are
+  missing. A gap in `logs_index` can mean entries were filtered,
+  skipped by a `last` or `count`, or never exported; the verifier does
+  not treat gaps as failures.
 
 The ledger signing key is separate from any Diverge identity. Keep it
 private; anyone holding it can write a ledger that verifies under it.
@@ -206,11 +287,11 @@ they are answered, run `diverge-ledger` as a client beside the daemon.
 
 ## Limitations
 
-- Only `events list` is recorded. Tool logs and agent logs, which do
-  carry calls and times, are not.
+- `events list` and tool logs are recorded. Agent logs and command
+  logs are not.
 - One signing key per ledger; no key rotation.
 - Not tested against a live daemon yet. The daemon path uses
-  `diverge-sdk` 1.0.4's own dial, handshake and `events list` client. The
+  `diverge-sdk` 1.0.4's own dial, handshake, `events list` and `logs` clients. The
   frame parsing, recording, chaining, signing and verification are tested
   with fixture frames in the form the CLI prints.
 - Verification is by this program only. The canonical form is simple

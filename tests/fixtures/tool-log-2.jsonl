@@ -1,0 +1,4 @@
+{"item":{"tool":{"logs_index":7,"created":"2026-12-15T10:00:02.000000Z","type":"call","caller":{"kind":"agent","image":{"digest":"sha256:cc33","references":[]},"template":"aa11","index":2},"name":"recall","arguments":{"query":"SECRET-QUERY"}}}}
+{"item":{"tool":{"logs_index":8,"created":"2026-12-15T10:00:02.500000Z","type":"inactive"}}}
+{"item":{"tool":{"logs_index":9,"created":"2026-12-15T10:00:03.000000Z","type":"call_interrupted","call":7}}}
+{"item":{"tool":{"logs_index":10,"created":"2026-12-15T10:00:03.000000Z","type":"undeployed","identity":{"issuer":"https://provider.example","subject":"provider-1"},"interrupted":true}}}
