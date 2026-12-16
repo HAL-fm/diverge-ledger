@@ -1,5 +1,7 @@
 # diverge-ledger
 
+[![ci](https://github.com/HAL-fm/diverge-ledger/actions/workflows/ci.yml/badge.svg)](https://github.com/HAL-fm/diverge-ledger/actions/workflows/ci.yml)
+
 A provenance ledger for [Diverge](https://github.com/divergenetwork/Diverge)
 daemon events and tool logs: it exports them as [CloudEvents 1.0](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md),
 hash-chains them, and signs each record, so anyone you give the ledger and
@@ -7,9 +9,15 @@ the public key to can check it offline, without the daemon and without
 trusting whoever sent the file.
 
 Status: early (0.1.0). Built against Diverge 1.0.5 (`diverge-sdk` pinned
-to `=1.0.5`). Runs two ways: as a CLI beside a daemon, and as a Diverge
-tool image (`diverge-ledger serve`), described under
-[As a Diverge tool](#as-a-diverge-tool).
+to `=1.0.5`), and exercised against a live daemon: a 50-record ledger over
+four event edges and one tool log's six calls, verified offline against its
+published key, with `verify` agreeing with `diverge run events list` edge
+for edge. See [Limitations](#limitations) for what that does and does not
+cover.
+
+The CLI's daemon path is the one exercised. It also runs as a Diverge tool image
+(`diverge-ledger serve`), described under [As a Diverge tool](#as-a-diverge-tool);
+that mode has not yet run on a live daemon.
 
 ## What Diverge records, and what this adds
 
@@ -78,6 +86,11 @@ Each ledger is a JSONL file: one CloudEvent per line.
 | `…ledger.edge.absent` | `absent` | a fresh complete listing no longer has an edge the ledger held as live: it went while nothing was watching |
 | `…ledger.listed` | | the daemon said the listing is whole |
 | `…ledger.closed` | | the export ended, with why |
+
+The genesis's `daemon` label is `--daemon-label`, which is optional and
+written only there. Without it the genesis records `"daemon": null`, so
+pass it for a ledger you intend to share: two ledgers with a null origin
+are otherwise indistinguishable.
 
 Superseded and revoked are kept apart on purpose. A superseded record was
 replaced by a later state of the same edge, and the edge still exists. A
@@ -258,7 +271,7 @@ private; anyone holding it can write a ledger that verifies under it.
 
 ### Ed25519 and Diverge's ML-DSA-87 keys
 
-Diverge 1.0.4 identity keys are ML-DSA-87 (FIPS 204), a post-quantum
+Diverge 1.0.5 identity keys are ML-DSA-87 (FIPS 204), a post-quantum
 signature scheme. They *could* sign ledger records, and that would tie a
 ledger to an identity the daemon and its issuer already know. This
 version uses Ed25519 instead, for three reasons:
@@ -414,10 +427,19 @@ None of these has run yet:
 - `events list` and tool logs are recorded. Agent logs and command
   logs are not.
 - One signing key per ledger; no key rotation.
-- Not tested against a live daemon yet, as a CLI or as a tool. The daemon path uses
-  `diverge-sdk` 1.0.5's own dial, handshake, `events list` and `logs` clients. The
-  frame parsing, recording, chaining, signing and verification are tested
-  with fixture frames in the form the CLI prints.
+- **Exercised against a live daemon** on Diverge 1.0.5 (`diverge-sdk`
+  1.0.5): the dial, ML-DSA-87 handshake, `events list` and `logs` clients
+  read the daemon's own event graph and a real tool log, and `verify`
+  agrees with `diverge run events list` edge for edge — counts included —
+  with every tool call paired to its answer. Frame parsing, recording,
+  chaining, signing and verification are also covered by fixture frames in
+  the form the CLI prints. Coverage is one daemon, one tool log and a
+  single snapshot plus a one-shot log read; `--watch` over a long run, a
+  multi-platform provider and ledgers past a few dozen records are not yet
+  exercised.
+- The tool image (`serve`) is tested over HTTP as the proxy would call it,
+  but not yet on a live daemon: see
+  [Still to test](#still-to-test-on-a-live-diverge-105-installation).
 - Verification is by this program only. The canonical form is simple
   enough to reimplement, but no second implementation exists yet.
 

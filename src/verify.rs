@@ -102,15 +102,20 @@ pub fn read_jsonl(text: &str) -> Result<Vec<Record>, VerifyError> {
         if line.trim().is_empty() {
             continue;
         }
-        let record: Record = serde_json::from_str(line)
-            .map_err(|e| VerifyError { line: Some(n + 1), reason: format!("not a ledger record: {e}") })?;
+        let record: Record = serde_json::from_str(line).map_err(|e| VerifyError {
+            line: Some(n + 1),
+            reason: format!("not a ledger record: {e}"),
+        })?;
         records.push(record);
     }
     Ok(records)
 }
 
 fn fail(index: usize, reason: impl Into<String>) -> VerifyError {
-    VerifyError { line: Some(index + 1), reason: reason.into() }
+    VerifyError {
+        line: Some(index + 1),
+        reason: reason.into(),
+    }
 }
 
 fn standing_of(record: &Record) -> Option<Standing> {
@@ -125,7 +130,10 @@ fn edge_of(record: &Record) -> Option<DivergeEvent> {
 /// `trusted` is the base64 public key the verifier trusts, if any.
 pub fn verify(records: &[Record], trusted: Option<&str>) -> Result<Report, VerifyError> {
     if records.is_empty() {
-        return Err(VerifyError { line: None, reason: "the ledger is empty".into() });
+        return Err(VerifyError {
+            line: None,
+            reason: "the ledger is empty".into(),
+        });
     }
     let mut warnings = Vec::new();
     let mut state = State::default();
@@ -136,10 +144,19 @@ pub fn verify(records: &[Record], trusted: Option<&str>) -> Result<Report, Verif
 
     for (index, record) in records.iter().enumerate() {
         if record.specversion != "1.0" {
-            return Err(fail(index, format!("specversion {} is not 1.0", record.specversion)));
+            return Err(fail(
+                index,
+                format!("specversion {} is not 1.0", record.specversion),
+            ));
         }
         if record.ledgerseq != index as u64 {
-            return Err(fail(index, format!("ledgerseq {} where {index} was expected: a record is missing, repeated or out of order", record.ledgerseq)));
+            return Err(fail(
+                index,
+                format!(
+                    "ledgerseq {} where {index} was expected: a record is missing, repeated or out of order",
+                    record.ledgerseq
+                ),
+            ));
         }
         if index == 0 {
             ledger = record
@@ -158,21 +175,39 @@ pub fn verify(records: &[Record], trusted: Option<&str>) -> Result<Report, Verif
             return Err(fail(index, "source or id is not this ledger's"));
         }
         if record.ledgerprev != prev {
-            return Err(fail(index, format!("ledgerprev {} does not match the previous record's hash {prev}", record.ledgerprev)));
+            return Err(fail(
+                index,
+                format!(
+                    "ledgerprev {} does not match the previous record's hash {prev}",
+                    record.ledgerprev
+                ),
+            ));
         }
 
-        let signature = record.ledgersig.as_ref().ok_or_else(|| fail(index, "unsigned"))?;
+        let signature = record
+            .ledgersig
+            .as_ref()
+            .ok_or_else(|| fail(index, "unsigned"))?;
         if signature.alg != keys::ALG {
-            return Err(fail(index, format!("signature alg {} is not {}", signature.alg, keys::ALG)));
+            return Err(fail(
+                index,
+                format!("signature alg {} is not {}", signature.alg, keys::ALG),
+            ));
         }
         let public = keys::parse_public(&signature.key).map_err(|e| fail(index, e))?;
         if index == 0 {
             state.public_key = signature.key.clone();
             key_id = keys::key_id(&public);
             if let Some(trusted) = trusted {
-                let trusted_key = keys::parse_public(trusted).map_err(|e| VerifyError { line: None, reason: e })?;
+                let trusted_key = keys::parse_public(trusted).map_err(|e| VerifyError {
+                    line: None,
+                    reason: e,
+                })?;
                 if trusted_key != public {
-                    return Err(fail(0, "the ledger is signed by a key other than the trusted one"));
+                    return Err(fail(
+                        0,
+                        "the ledger is signed by a key other than the trusted one",
+                    ));
                 }
             } else {
                 warnings.push(format!(
@@ -188,7 +223,10 @@ pub fn verify(records: &[Record], trusted: Option<&str>) -> Result<Report, Verif
         }
         let content = chain::content_bytes(record).map_err(|e| fail(index, e))?;
         if !keys::verify(&public, &content, &signature.sig) {
-            return Err(fail(index, "signature does not verify: the record was altered"));
+            return Err(fail(
+                index,
+                "signature does not verify: the record was altered",
+            ));
         }
 
         check_standing(index, record, &mut state, &mut warnings)?;
@@ -198,10 +236,25 @@ pub fn verify(records: &[Record], trusted: Option<&str>) -> Result<Report, Verif
         prev = chain::record_hash(record).map_err(|e| fail(index, e))?;
     }
 
-    Ok(Report { records: records.len(), ledger, public_key: state.public_key, key_id, head: prev, edges: state.edges, tool_calls: state.tool_calls, warnings, listed })
+    Ok(Report {
+        records: records.len(),
+        ledger,
+        public_key: state.public_key,
+        key_id,
+        head: prev,
+        edges: state.edges,
+        tool_calls: state.tool_calls,
+        warnings,
+        listed,
+    })
 }
 
-fn check_standing(index: usize, record: &Record, state: &mut State, warnings: &mut Vec<String>) -> Result<(), VerifyError> {
+fn check_standing(
+    index: usize,
+    record: &Record,
+    state: &mut State,
+    warnings: &mut Vec<String>,
+) -> Result<(), VerifyError> {
     let suffix = record.kind.strip_prefix(chain::TYPE_PREFIX).unwrap_or("");
     if suffix.starts_with("tool_log.") {
         return check_tool_log(index, record, suffix, state, warnings);
@@ -212,7 +265,8 @@ fn check_standing(index: usize, record: &Record, state: &mut State, warnings: &m
             _ => Err(fail(index, format!("unknown record type {}", record.kind))),
         };
     }
-    let standing = standing_of(record).ok_or_else(|| fail(index, "an edge record without a standing"))?;
+    let standing =
+        standing_of(record).ok_or_else(|| fail(index, "an edge record without a standing"))?;
     let expected = match standing {
         Standing::Current => "edge.observed",
         Standing::Superseded => "edge.superseded",
@@ -220,7 +274,14 @@ fn check_standing(index: usize, record: &Record, state: &mut State, warnings: &m
         Standing::Absent => "edge.absent",
     };
     if suffix != expected {
-        return Err(fail(index, format!("type {} does not match standing {}", record.kind, standing.as_str())));
+        return Err(fail(
+            index,
+            format!(
+                "type {} does not match standing {}",
+                record.kind,
+                standing.as_str()
+            ),
+        ));
     }
     let event = edge_of(record).ok_or_else(|| fail(index, "an edge record without its edge"))?;
     if record.subject.as_deref() != Some(format!("edge:{}", event.id).as_str()) {
@@ -231,46 +292,110 @@ fn check_standing(index: usize, record: &Record, state: &mut State, warnings: &m
     let anomaly = record.data.get("anomaly").and_then(Value::as_str);
 
     match (standing, &known) {
-        (Standing::Current, Some(_)) => return Err(fail(index, format!("edge {} observed as new, but the ledger already has it", event.id))),
+        (Standing::Current, Some(_)) => {
+            return Err(fail(
+                index,
+                format!(
+                    "edge {} observed as new, but the ledger already has it",
+                    event.id
+                ),
+            ));
+        }
         (Standing::Current, None) => {}
         (Standing::Superseded, None) => {
             // A `changed` for an edge the ledger never saw listed: allowed
             // only when the record supersedes nothing.
             if supersedes.is_some() {
-                return Err(fail(index, format!("edge {} supersedes a record, but the ledger has none for it", event.id)));
+                return Err(fail(
+                    index,
+                    format!(
+                        "edge {} supersedes a record, but the ledger has none for it",
+                        event.id
+                    ),
+                ));
             }
         }
         (Standing::Superseded, Some(known)) => {
             if supersedes != Some(known.record_id.as_str()) {
-                return Err(fail(index, format!("edge {} supersedes {:?}, not its latest record {}", event.id, supersedes, known.record_id)));
+                return Err(fail(
+                    index,
+                    format!(
+                        "edge {} supersedes {:?}, not its latest record {}",
+                        event.id, supersedes, known.record_id
+                    ),
+                ));
             }
             if event.count < known.event.count {
                 if anomaly == Some("count_decreased") {
-                    warnings.push(format!("line {}: edge {} count fell from {} to {}", index + 1, event.id, known.event.count, event.count));
+                    warnings.push(format!(
+                        "line {}: edge {} count fell from {} to {}",
+                        index + 1,
+                        event.id,
+                        known.event.count,
+                        event.count
+                    ));
                 } else {
-                    return Err(fail(index, format!("edge {} count fell from {} to {}, unmarked", event.id, known.event.count, event.count)));
+                    return Err(fail(
+                        index,
+                        format!(
+                            "edge {} count fell from {} to {}, unmarked",
+                            event.id, known.event.count, event.count
+                        ),
+                    ));
                 }
             }
-            if (event.sender != known.event.sender || event.receiver != known.event.receiver) && anomaly != Some("parties_changed") {
-                return Err(fail(index, format!("edge {} changed its parties, unmarked", event.id)));
+            if (event.sender != known.event.sender || event.receiver != known.event.receiver)
+                && anomaly != Some("parties_changed")
+            {
+                return Err(fail(
+                    index,
+                    format!("edge {} changed its parties, unmarked", event.id),
+                ));
             }
             if anomaly == Some("parties_changed") {
-                warnings.push(format!("line {}: edge {} changed its parties", index + 1, event.id));
+                warnings.push(format!(
+                    "line {}: edge {} changed its parties",
+                    index + 1,
+                    event.id
+                ));
             }
         }
         (Standing::Revoked | Standing::Absent, known) => {
             if known.as_ref().is_some_and(|k| !k.live) {
-                return Err(fail(index, format!("edge {} is {} again, but it was already gone", event.id, standing.as_str())));
+                return Err(fail(
+                    index,
+                    format!(
+                        "edge {} is {} again, but it was already gone",
+                        event.id,
+                        standing.as_str()
+                    ),
+                ));
             }
             if let Some(known) = known
                 && supersedes != Some(known.record_id.as_str())
             {
-                return Err(fail(index, format!("edge {} {} does not name its latest record {}", event.id, standing.as_str(), known.record_id)));
+                return Err(fail(
+                    index,
+                    format!(
+                        "edge {} {} does not name its latest record {}",
+                        event.id,
+                        standing.as_str(),
+                        known.record_id
+                    ),
+                ));
             }
         }
     }
     let live = !matches!(standing, Standing::Revoked | Standing::Absent);
-    state.edges.insert(event.id, EdgeState { event, record_id: record.id.clone(), standing, live });
+    state.edges.insert(
+        event.id,
+        EdgeState {
+            event,
+            record_id: record.id.clone(),
+            standing,
+            live,
+        },
+    );
     Ok(())
 }
 
@@ -279,18 +404,48 @@ fn check_standing(index: usize, record: &Record, state: &mut State, warnings: &m
 pub fn replay(records: &[Record]) -> Result<State, VerifyError> {
     let report = verify(records, None)?;
     let recorded = logs_state(records)?;
-    Ok(State { public_key: report.public_key, edges: report.edges, logs: recorded, tool_calls: report.tool_calls })
+    Ok(State {
+        public_key: report.public_key,
+        edges: report.edges,
+        logs: recorded,
+        tool_calls: report.tool_calls,
+    })
 }
 
-fn check_tool_log(index: usize, record: &Record, suffix: &str, state: &mut State, warnings: &mut Vec<String>) -> Result<(), VerifyError> {
+fn check_tool_log(
+    index: usize,
+    record: &Record,
+    suffix: &str,
+    state: &mut State,
+    warnings: &mut Vec<String>,
+) -> Result<(), VerifyError> {
     use crate::logs;
     let d = &record.data;
-    let tool = d.get("tool").filter(|t| t.is_object()).ok_or_else(|| fail(index, "a tool log record without its tool"))?;
-    let entry = d.get("entry").and_then(Value::as_object).ok_or_else(|| fail(index, "a tool log record without its entry"))?;
-    let logs_index = entry.get("logs_index").and_then(Value::as_u64).ok_or_else(|| fail(index, "a tool log entry without logs_index"))?;
-    let entry_type = entry.get("type").and_then(Value::as_str).ok_or_else(|| fail(index, "a tool log entry without type"))?.to_string();
+    let tool = d
+        .get("tool")
+        .filter(|t| t.is_object())
+        .ok_or_else(|| fail(index, "a tool log record without its tool"))?;
+    let entry = d
+        .get("entry")
+        .and_then(Value::as_object)
+        .ok_or_else(|| fail(index, "a tool log record without its entry"))?;
+    let logs_index = entry
+        .get("logs_index")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| fail(index, "a tool log entry without logs_index"))?;
+    let entry_type = entry
+        .get("type")
+        .and_then(Value::as_str)
+        .ok_or_else(|| fail(index, "a tool log entry without type"))?
+        .to_string();
     if suffix != logs::type_suffix(&entry_type) {
-        return Err(fail(index, format!("type {} does not match entry type {entry_type}", record.kind)));
+        return Err(fail(
+            index,
+            format!(
+                "type {} does not match entry type {entry_type}",
+                record.kind
+            ),
+        ));
     }
     let key = logs::tool_key(tool).map_err(|e| fail(index, e))?;
     let key_digest = {
@@ -300,9 +455,20 @@ fn check_tool_log(index: usize, record: &Record, suffix: &str, state: &mut State
     if record.subject.as_deref() != Some(format!("tool-log:{key_digest}:{logs_index}").as_str()) {
         return Err(fail(index, "subject does not name the tool log entry"));
     }
-    let digest = d.get("entry_sha256").and_then(Value::as_str).ok_or_else(|| fail(index, "a tool log record without entry_sha256"))?.to_string();
-    let included = d.get("content_included").and_then(Value::as_bool).unwrap_or(false);
-    let digests = d.get("content_sha256").and_then(Value::as_object).cloned().unwrap_or_default();
+    let digest = d
+        .get("entry_sha256")
+        .and_then(Value::as_str)
+        .ok_or_else(|| fail(index, "a tool log record without entry_sha256"))?
+        .to_string();
+    let included = d
+        .get("content_included")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let digests = d
+        .get("content_sha256")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
 
     // Where content is recorded, it must match its digest; where it is
     // not, it must be absent.
@@ -310,30 +476,60 @@ fn check_tool_log(index: usize, record: &Record, suffix: &str, state: &mut State
         match entry.get(member) {
             Some(value) => {
                 if !included {
-                    return Err(fail(index, format!("content member {member} present although content_included is false")));
+                    return Err(fail(
+                        index,
+                        format!(
+                            "content member {member} present although content_included is false"
+                        ),
+                    ));
                 }
                 if logs::digest(value).map_err(|e| fail(index, e))? != want.as_str().unwrap_or("") {
-                    return Err(fail(index, format!("content member {member} does not match its digest")));
+                    return Err(fail(
+                        index,
+                        format!("content member {member} does not match its digest"),
+                    ));
                 }
             }
-            None if included => return Err(fail(index, format!("content_included is true but {member} is absent"))),
+            None if included => {
+                return Err(fail(
+                    index,
+                    format!("content_included is true but {member} is absent"),
+                ));
+            }
             None => {}
         }
     }
-    if included && logs::digest(&Value::Object(entry.clone())).map_err(|e| fail(index, e))? != digest {
+    if included
+        && logs::digest(&Value::Object(entry.clone())).map_err(|e| fail(index, e))? != digest
+    {
         return Err(fail(index, "the entry does not match entry_sha256"));
     }
 
     let seen = state.logs.entry(key.clone()).or_default();
     if let Some(prev) = seen.get(&logs_index) {
-        return Err(fail(index, format!("tool log entry {logs_index} is recorded twice (first in {})", prev.record_id)));
+        return Err(fail(
+            index,
+            format!(
+                "tool log entry {logs_index} is recorded twice (first in {})",
+                prev.record_id
+            ),
+        ));
     }
     if let Some((&last, _)) = seen.iter().next_back()
         && logs_index < last
     {
-        warnings.push(format!("line {}: tool log entry {logs_index} recorded after entry {last}: read out of order", index + 1));
+        warnings.push(format!(
+            "line {}: tool log entry {logs_index} recorded after entry {last}: read out of order",
+            index + 1
+        ));
     }
-    seen.insert(logs_index, crate::recorder::LoggedEntry { entry_sha256: digest, record_id: record.id.clone() });
+    seen.insert(
+        logs_index,
+        crate::recorder::LoggedEntry {
+            entry_sha256: digest,
+            record_id: record.id.clone(),
+        },
+    );
 
     let created = entry.get("created").cloned().unwrap_or(Value::Null);
     match entry_type.as_str() {
@@ -342,7 +538,12 @@ fn check_tool_log(index: usize, record: &Record, suffix: &str, state: &mut State
             tool: tool.clone(),
             logs_index,
             ask: entry_type.clone(),
-            what: entry.get("name").cloned().or_else(|| entry.get("uri").cloned()).or_else(|| digests.get("uri").cloned()).unwrap_or(Value::Null),
+            what: entry
+                .get("name")
+                .cloned()
+                .or_else(|| entry.get("uri").cloned())
+                .or_else(|| digests.get("uri").cloned())
+                .unwrap_or(Value::Null),
             caller: entry.get("caller").cloned().unwrap_or(Value::Null),
             called_at: created,
             answer: None,
@@ -350,10 +551,18 @@ fn check_tool_log(index: usize, record: &Record, suffix: &str, state: &mut State
             answer_record: None,
         }),
         t if t.starts_with("call_") || t.starts_with("read_") => {
-            let ask_kind = if t.starts_with("call_") { "call" } else { "read" };
+            let ask_kind = if t.starts_with("call_") {
+                "call"
+            } else {
+                "read"
+            };
             let ask_index = entry.get(ask_kind).and_then(Value::as_u64);
             let found = ask_index.and_then(|i| {
-                state.tool_calls.iter_mut().find(|c| c.logs_index == i && c.ask == ask_kind && logs::tool_key(&c.tool).ok().as_deref() == Some(key.as_str()))
+                state.tool_calls.iter_mut().find(|c| {
+                    c.logs_index == i
+                        && c.ask == ask_kind
+                        && logs::tool_key(&c.tool).ok().as_deref() == Some(key.as_str())
+                })
             });
             match found {
                 Some(call) if call.answer.is_none() => {
@@ -371,17 +580,36 @@ fn check_tool_log(index: usize, record: &Record, suffix: &str, state: &mut State
 }
 
 /// The recorded log entries of a verified ledger, for resuming it.
-fn logs_state(records: &[Record]) -> Result<BTreeMap<String, BTreeMap<u64, crate::recorder::LoggedEntry>>, VerifyError> {
+fn logs_state(
+    records: &[Record],
+) -> Result<BTreeMap<String, BTreeMap<u64, crate::recorder::LoggedEntry>>, VerifyError> {
     let mut logs: BTreeMap<String, BTreeMap<u64, crate::recorder::LoggedEntry>> = BTreeMap::new();
     for record in records {
-        if !record.kind.starts_with(&format!("{}tool_log.", chain::TYPE_PREFIX)) {
+        if !record
+            .kind
+            .starts_with(&format!("{}tool_log.", chain::TYPE_PREFIX))
+        {
             continue;
         }
-        let Some(tool) = record.data.get("tool") else { continue };
-        let key = crate::logs::tool_key(tool).map_err(|e| VerifyError { line: None, reason: e })?;
+        let Some(tool) = record.data.get("tool") else {
+            continue;
+        };
+        let key = crate::logs::tool_key(tool).map_err(|e| VerifyError {
+            line: None,
+            reason: e,
+        })?;
         let idx = record.data["entry"]["logs_index"].as_u64().unwrap_or(0);
-        let digest = record.data["entry_sha256"].as_str().unwrap_or("").to_string();
-        logs.entry(key).or_default().insert(idx, crate::recorder::LoggedEntry { entry_sha256: digest, record_id: record.id.clone() });
+        let digest = record.data["entry_sha256"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        logs.entry(key).or_default().insert(
+            idx,
+            crate::recorder::LoggedEntry {
+                entry_sha256: digest,
+                record_id: record.id.clone(),
+            },
+        );
     }
     Ok(logs)
 }

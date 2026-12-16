@@ -34,7 +34,10 @@ pub fn generate() -> SigningKey {
 }
 
 pub fn save(key: &SigningKey, path: &Path) -> Result<(), String> {
-    let file = KeyFile { alg: ALG.into(), seed: B64.encode(key.to_bytes()) };
+    let file = KeyFile {
+        alg: ALG.into(),
+        seed: B64.encode(key.to_bytes()),
+    };
     let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())? + "\n";
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -43,13 +46,16 @@ pub fn save(key: &SigningKey, path: &Path) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
     }
-    let mut f = options.open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut f = options
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     f.write_all(text.as_bytes()).map_err(|e| e.to_string())
 }
 
 pub fn load(path: &Path) -> Result<SigningKey, String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let file: KeyFile = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let file: KeyFile =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     if file.alg != ALG {
         return Err(format!("{}: alg {} is not {ALG}", path.display(), file.alg));
     }
@@ -70,7 +76,11 @@ pub fn public_b64(public: &VerifyingKey) -> String {
 pub fn parse_public(text: &str) -> Result<VerifyingKey, String> {
     let text = text.trim();
     // A file holding the base64, or the base64 itself.
-    let text = if Path::new(text).is_file() { fs::read_to_string(text).map_err(|e| e.to_string())? } else { text.to_string() };
+    let text = if Path::new(text).is_file() {
+        fs::read_to_string(text).map_err(|e| e.to_string())?
+    } else {
+        text.to_string()
+    };
     let bytes: [u8; 32] = B64
         .decode(text.trim())
         .map_err(|e| format!("public key: {e}"))?
@@ -84,7 +94,11 @@ pub fn sign(key: &SigningKey, message: &[u8]) -> String {
 }
 
 pub fn verify(public: &VerifyingKey, message: &[u8], signature_b64: &str) -> bool {
-    let Ok(bytes) = B64.decode(signature_b64) else { return false };
-    let Ok(signature) = Signature::from_slice(&bytes) else { return false };
+    let Ok(bytes) = B64.decode(signature_b64) else {
+        return false;
+    };
+    let Ok(signature) = Signature::from_slice(&bytes) else {
+        return false;
+    };
     public.verify_strict(message, &signature).is_ok()
 }

@@ -17,7 +17,11 @@ use super::store;
 /// The grants, decoded as the SDK decodes them: one that does not decode
 /// would have the registration refused by the proxy, so it is refused here.
 pub fn grants(arguments: &Arguments) -> Result<Vec<Grant>, String> {
-    arguments.permissions().into_iter().map(|g| serde_json::from_value(g).map_err(|e| e.to_string())).collect()
+    arguments
+        .permissions()
+        .into_iter()
+        .map(|g| serde_json::from_value(g).map_err(|e| e.to_string()))
+        .collect()
 }
 
 /// Arguments that are not [`Arguments`] or fail its checks are `400`,
@@ -26,16 +30,37 @@ pub fn grants(arguments: &Arguments) -> Result<Vec<Grant>, String> {
 /// second registration is `409 {"kind":"registered"}`; otherwise `200` with
 /// the permissions. The daemon is not reached here: nothing it asks is
 /// served before this answer.
-pub async fn register(Shared(state): Shared<Arc<State>>, Json(request): Json<Request>) -> Result<(StatusCode, Json<Response>), (StatusCode, Json<Value>)> {
-    let refuse = |status: StatusCode, kind: &str, error: String| (status, Json(json!({"kind": kind, "error": error})));
+pub async fn register(
+    Shared(state): Shared<Arc<State>>,
+    Json(request): Json<Request>,
+) -> Result<(StatusCode, Json<Response>), (StatusCode, Json<Value>)> {
+    let refuse = |status: StatusCode, kind: &str, error: String| {
+        (status, Json(json!({"kind": kind, "error": error})))
+    };
     if state.registered().is_some() {
-        return Err(refuse(StatusCode::CONFLICT, "registered", "the tool is registered, and it never changes".into()));
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            "registered",
+            "the tool is registered, and it never changes".into(),
+        ));
     }
-    let arguments = Arguments::parse(request.arguments).map_err(|e| refuse(StatusCode::BAD_REQUEST, "arguments", e))?;
-    let permissions = grants(&arguments).map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, "permissions", e))?;
+    let arguments = Arguments::parse(request.arguments)
+        .map_err(|e| refuse(StatusCode::BAD_REQUEST, "arguments", e))?;
+    let permissions = grants(&arguments)
+        .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, "permissions", e))?;
     store::prepare(&arguments).map_err(|e| refuse(StatusCode::BAD_REQUEST, "directory", e))?;
     if !state.register(arguments) {
-        return Err(refuse(StatusCode::CONFLICT, "registered", "the tool is registered, and it never changes".into()));
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            "registered",
+            "the tool is registered, and it never changes".into(),
+        ));
     }
-    Ok((StatusCode::OK, Json(Response { dependencies: Vec::new(), permissions })))
+    Ok((
+        StatusCode::OK,
+        Json(Response {
+            dependencies: Vec::new(),
+            permissions,
+        }),
+    ))
 }

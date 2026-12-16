@@ -101,9 +101,7 @@ pub enum Owner {
     /// `"template"`.
     Template(TemplateWord),
     /// One agent: `{"agent":{"template":…,"index":…}}`.
-    Agent {
-        agent: AgentRef,
-    },
+    Agent { agent: AgentRef },
 }
 
 /// The word `template`.
@@ -178,8 +176,12 @@ impl Arguments {
         let mut grants = vec![json!({"events": ["list"]})];
         match &self.tool_logs {
             ToolLogs::Word(Word::None) => {}
-            ToolLogs::Word(Word::Any) => grants.push(json!({"tools": {"actions": ["logs"], "within": "any"}})),
-            ToolLogs::Tools(tools) => grants.push(json!({"tools": {"actions": ["logs"], "within": {"tools": tools}}})),
+            ToolLogs::Word(Word::Any) => {
+                grants.push(json!({"tools": {"actions": ["logs"], "within": "any"}}))
+            }
+            ToolLogs::Tools(tools) => {
+                grants.push(json!({"tools": {"actions": ["logs"], "within": {"tools": tools}}}))
+            }
         }
         grants
     }

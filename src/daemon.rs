@@ -46,16 +46,36 @@ pub enum Item {
 /// Dial, list events and, when `watch`, keep the list open. Frames are
 /// sent on `tx` as they arrive. Returns when the stream ends, the
 /// receiver is dropped, or `stop` resolves.
-pub async fn subscribe(target: Target, body: Option<String>, watch: bool, tx: mpsc::Sender<Item>) -> Result<(), String> {
-    let request: list::client::request::Frame = match body.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
-        Some(body) => serde_json::from_str(body).map_err(|e| format!("the events list body is not valid: {e}"))?,
-        None => Default::default(),
-    };
-    let identities = Identities::open(&target.root).await.map_err(|e| format!("identities: {e}"))?;
-    let presenter = Presenter::new(identities, Name { issuer: target.issuer.clone(), subject: target.subject.clone() }).expecting(None);
-    let (handle, run, _peer) = dial(&target.address, &presenter, diverge_sdk::daemon::endpoints::cancels)
+pub async fn subscribe(
+    target: Target,
+    body: Option<String>,
+    watch: bool,
+    tx: mpsc::Sender<Item>,
+) -> Result<(), String> {
+    let request: list::client::request::Frame =
+        match body.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+            Some(body) => serde_json::from_str(body)
+                .map_err(|e| format!("the events list body is not valid: {e}"))?,
+            None => Default::default(),
+        };
+    let identities = Identities::open(&target.root)
         .await
-        .map_err(|e| format!("dialling {}: {e:?}", target.address))?;
+        .map_err(|e| format!("identities: {e}"))?;
+    let presenter = Presenter::new(
+        identities,
+        Name {
+            issuer: target.issuer.clone(),
+            subject: target.subject.clone(),
+        },
+    )
+    .expecting(None);
+    let (handle, run, _peer) = dial(
+        &target.address,
+        &presenter,
+        diverge_sdk::daemon::endpoints::cancels,
+    )
+    .await
+    .map_err(|e| format!("dialling {}: {e:?}", target.address))?;
     tokio::spawn(run);
     list_events_on(&handle, &request, watch, tx).await
 }
@@ -63,7 +83,12 @@ pub async fn subscribe(target: Target, body: Option<String>, watch: bool, tx: mp
 /// `events list` on a daemon connection already open: the CLI's own
 /// dial, or the container proxy's. Frames are sent on `tx` as they
 /// arrive; without `watch`, it returns once the listing is complete.
-pub async fn list_events_on(handle: &Handle, request: &list::client::request::Frame, watch: bool, tx: mpsc::Sender<Item>) -> Result<(), String> {
+pub async fn list_events_on(
+    handle: &Handle,
+    request: &list::client::request::Frame,
+    watch: bool,
+    tx: mpsc::Sender<Item>,
+) -> Result<(), String> {
     let (mut stream, cancel) = list::client::execute::execute(handle, request)
         .await
         .map_err(|e| format!("opening events list: {e:?}"))?;
@@ -99,21 +124,43 @@ pub async fn list_events_on(handle: &Handle, request: &list::client::request::Fr
 /// Dial and read one `logs` request for a tool's log. Entries are sent
 /// on `tx` as printed-form frames. Returns when the read finishes, the
 /// receiver is dropped, or the caller stops listening.
-pub async fn subscribe_logs(target: Target, body: String, tx: mpsc::Sender<Item>) -> Result<(), String> {
+pub async fn subscribe_logs(
+    target: Target,
+    body: String,
+    tx: mpsc::Sender<Item>,
+) -> Result<(), String> {
     use diverge_sdk::daemon::endpoints::logs;
-    let request: logs::client::request::Frame = serde_json::from_str(&body).map_err(|e| format!("the logs body is not valid: {e}"))?;
-    let identities = Identities::open(&target.root).await.map_err(|e| format!("identities: {e}"))?;
-    let presenter = Presenter::new(identities, Name { issuer: target.issuer.clone(), subject: target.subject.clone() }).expecting(None);
-    let (handle, run, _peer) = dial(&target.address, &presenter, diverge_sdk::daemon::endpoints::cancels)
+    let request: logs::client::request::Frame =
+        serde_json::from_str(&body).map_err(|e| format!("the logs body is not valid: {e}"))?;
+    let identities = Identities::open(&target.root)
         .await
-        .map_err(|e| format!("dialling {}: {e:?}", target.address))?;
+        .map_err(|e| format!("identities: {e}"))?;
+    let presenter = Presenter::new(
+        identities,
+        Name {
+            issuer: target.issuer.clone(),
+            subject: target.subject.clone(),
+        },
+    )
+    .expecting(None);
+    let (handle, run, _peer) = dial(
+        &target.address,
+        &presenter,
+        diverge_sdk::daemon::endpoints::cancels,
+    )
+    .await
+    .map_err(|e| format!("dialling {}: {e:?}", target.address))?;
     tokio::spawn(run);
     logs_on(&handle, &request, tx).await
 }
 
 /// One `logs` request on a daemon connection already open. Entries are
 /// sent on `tx` as printed-form frames.
-pub async fn logs_on(handle: &Handle, request: &diverge_sdk::daemon::endpoints::logs::client::request::Frame, tx: mpsc::Sender<Item>) -> Result<(), String> {
+pub async fn logs_on(
+    handle: &Handle,
+    request: &diverge_sdk::daemon::endpoints::logs::client::request::Frame,
+    tx: mpsc::Sender<Item>,
+) -> Result<(), String> {
     use diverge_sdk::daemon::endpoints::logs;
     let (mut stream, cancel) = logs::client::execute::execute(handle, request)
         .await

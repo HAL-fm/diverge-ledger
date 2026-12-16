@@ -40,7 +40,10 @@ impl Change {
 /// One line of an `events list` answer.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Frame {
-    Event { change: Change, event: Event },
+    Event {
+        change: Change,
+        event: Event,
+    },
     /// Every event in the window has been sent.
     Listed,
     Forbidden,
@@ -63,7 +66,8 @@ pub fn parse_line(line: &str) -> Result<Option<Frame>, FrameError> {
     if line.is_empty() {
         return Ok(None);
     }
-    let value: Value = serde_json::from_str(line).map_err(|e| FrameError(format!("not JSON: {e}: {line}")))?;
+    let value: Value =
+        serde_json::from_str(line).map_err(|e| FrameError(format!("not JSON: {e}: {line}")))?;
     parse_value(value).map(Some)
 }
 

@@ -32,7 +32,8 @@ pub fn key(arguments: &Arguments) -> Result<SigningKey, String> {
     if path.exists() {
         return keys::load(&path);
     }
-    fs::create_dir_all(&arguments.directory).map_err(|e| format!("{}: {e}", arguments.directory))?;
+    fs::create_dir_all(&arguments.directory)
+        .map_err(|e| format!("{}: {e}", arguments.directory))?;
     let key = keys::generate();
     keys::save(&key, &path)?;
     Ok(key)
@@ -41,7 +42,12 @@ pub fn key(arguments: &Arguments) -> Result<SigningKey, String> {
 /// The ledger, open for appending: begun with its genesis if new, checked
 /// against the key if not.
 pub fn open(arguments: &Arguments) -> Result<Sink, String> {
-    sink::open(&ledger_path(arguments), key(arguments)?, Some(arguments.ledger_name.clone()), arguments.daemon_label.as_deref())
+    sink::open(
+        &ledger_path(arguments),
+        key(arguments)?,
+        Some(arguments.ledger_name.clone()),
+        arguments.daemon_label.as_deref(),
+    )
 }
 
 /// The ledger's text; empty when nothing was written yet.

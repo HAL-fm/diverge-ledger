@@ -71,7 +71,11 @@ pub fn router(state: Arc<State>) -> axum::Router {
     sessions.session_config.keep_alive = None;
     sessions.session_config.init_timeout = None;
     let server = mcp::Server::new(Arc::clone(&state));
-    let service = StreamableHttpService::new(move || Ok(server.clone()), Arc::new(sessions), StreamableHttpServerConfig::default());
+    let service = StreamableHttpService::new(
+        move || Ok(server.clone()),
+        Arc::new(sessions),
+        StreamableHttpServerConfig::default(),
+    );
     axum::Router::new()
         .route("/register", axum::routing::post(register::register))
         .with_state(state)
@@ -81,7 +85,11 @@ pub fn router(state: Arc<State>) -> axum::Router {
 /// Serve on the loopback, at `$PORT` or 8080, until the process ends.
 pub async fn serve() -> Result<(), String> {
     let port = diverge_sdk::container_proxy::inside::port();
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.map_err(|e| format!("binding 127.0.0.1:{port}: {e}"))?;
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+        .await
+        .map_err(|e| format!("binding 127.0.0.1:{port}: {e}"))?;
     eprintln!("diverge-ledger: serving on 127.0.0.1:{port}");
-    axum::serve(listener, router(Arc::new(State::default()))).await.map_err(|e| e.to_string())
+    axum::serve(listener, router(Arc::new(State::default())))
+        .await
+        .map_err(|e| e.to_string())
 }

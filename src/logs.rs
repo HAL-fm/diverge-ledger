@@ -36,7 +36,10 @@ use sha2::{Digest as _, Sha256};
 pub enum LogFrame {
     /// An entry: the subject's kind (`tool`, `agent`, `account`,
     /// `admin`) and the entry.
-    Item { kind: String, entry: Map<String, Value> },
+    Item {
+        kind: String,
+        entry: Map<String, Value>,
+    },
     Watch,
     Forbidden,
     Error(Value),
@@ -56,23 +59,35 @@ pub fn parse_line(line: &str) -> Result<Option<LogFrame>, String> {
             other => Err(format!("unknown logs frame {other:?}")),
         };
     }
-    let object = value.as_object().filter(|o| o.len() == 1).ok_or_else(|| format!("not a logs frame: {value}"))?;
+    let object = value
+        .as_object()
+        .filter(|o| o.len() == 1)
+        .ok_or_else(|| format!("not a logs frame: {value}"))?;
     let (key, payload) = object.iter().next().expect("one member");
     match key.as_str() {
         "error" => Ok(Some(LogFrame::Error(payload.clone()))),
         "item" => {
-            let inner = payload.as_object().filter(|o| o.len() == 1).ok_or_else(|| format!("not a logs entry: {payload}"))?;
+            let inner = payload
+                .as_object()
+                .filter(|o| o.len() == 1)
+                .ok_or_else(|| format!("not a logs entry: {payload}"))?;
             let (kind, entry) = inner.iter().next().expect("one member");
             if !matches!(kind.as_str(), "tool" | "agent" | "account" | "admin") {
                 return Err(format!("unknown log subject kind {kind:?}"));
             }
-            let entry = entry.as_object().ok_or_else(|| format!("not a logs entry: {entry}"))?.clone();
+            let entry = entry
+                .as_object()
+                .ok_or_else(|| format!("not a logs entry: {entry}"))?
+                .clone();
             for member in ["logs_index", "created", "type"] {
                 if !entry.contains_key(member) {
                     return Err(format!("a logs entry without {member}: {payload}"));
                 }
             }
-            Ok(Some(LogFrame::Item { kind: kind.clone(), entry }))
+            Ok(Some(LogFrame::Item {
+                kind: kind.clone(),
+                entry,
+            }))
         }
         other => Err(format!("unknown logs frame {other:?}")),
     }
@@ -99,7 +114,10 @@ pub fn digest(value: &Value) -> Result<String, String> {
 /// The `of` member of a logs request, checked to name a tool, with the
 /// kind tag removed: the tool's reference, `{"template":…,"owner":…}`.
 pub fn tool_of(body: &Value) -> Result<Value, String> {
-    let of = body.get("of").and_then(Value::as_object).ok_or("the logs body needs \"of\" naming a tool")?;
+    let of = body
+        .get("of")
+        .and_then(Value::as_object)
+        .ok_or("the logs body needs \"of\" naming a tool")?;
     if of.get("type").and_then(Value::as_str) != Some("tool") {
         return Err("only tool logs are recorded: \"of\".\"type\" must be \"tool\"".into());
     }
@@ -113,7 +131,10 @@ pub fn tool_of(body: &Value) -> Result<Value, String> {
 
 /// A stable key for a tool reference.
 pub fn tool_key(tool: &Value) -> Result<String, String> {
-    Ok(String::from_utf8(canonical::bytes(tool).map_err(|e| e.to_string())?).expect("json is utf-8"))
+    Ok(
+        String::from_utf8(canonical::bytes(tool).map_err(|e| e.to_string())?)
+            .expect("json is utf-8"),
+    )
 }
 
 /// Members of a tool log entry that can carry content, by entry type.
@@ -125,12 +146,36 @@ fn content_members(kind: &str) -> &'static [&'static str] {
         "read" => &["uri"],
         "notification" => &["notification"],
         "command" => &["request"],
-        _ => &["arguments", "result", "error", "uri", "notification", "request", "text", "content"],
+        _ => &[
+            "arguments",
+            "result",
+            "error",
+            "uri",
+            "notification",
+            "request",
+            "text",
+            "content",
+        ],
     }
 }
 
 /// The members kept as they are: who, what, and where in the log.
-const KEPT: &[&str] = &["logs_index", "created", "type", "caller", "name", "call", "read", "to", "path", "allowed", "identity", "cause", "reason", "interrupted"];
+const KEPT: &[&str] = &[
+    "logs_index",
+    "created",
+    "type",
+    "caller",
+    "name",
+    "call",
+    "read",
+    "to",
+    "path",
+    "allowed",
+    "identity",
+    "cause",
+    "reason",
+    "interrupted",
+];
 
 /// What a ledger record says of one tool log entry.
 #[derive(Debug, Clone)]
@@ -141,9 +186,20 @@ pub struct LogRecordData {
 }
 
 /// Build the record data for one tool log entry.
-pub fn record_data(tool: &Value, entry: &Map<String, Value>, include_content: bool) -> Result<LogRecordData, String> {
-    let logs_index = entry.get("logs_index").and_then(Value::as_u64).ok_or("logs_index is not a number")?;
-    let entry_type = entry.get("type").and_then(Value::as_str).ok_or("type is not a string")?.to_string();
+pub fn record_data(
+    tool: &Value,
+    entry: &Map<String, Value>,
+    include_content: bool,
+) -> Result<LogRecordData, String> {
+    let logs_index = entry
+        .get("logs_index")
+        .and_then(Value::as_u64)
+        .ok_or("logs_index is not a number")?;
+    let entry_type = entry
+        .get("type")
+        .and_then(Value::as_str)
+        .ok_or("type is not a string")?
+        .to_string();
     let mut kept = Map::new();
     let mut digests = Map::new();
     let mut omitted = Vec::new();
@@ -184,6 +240,15 @@ pub fn record_data(tool: &Value, entry: &Map<String, Value>, include_content: bo
 
 /// The type suffix of a log record: `tool_log.call` and so on.
 pub fn type_suffix(entry_type: &str) -> String {
-    let safe: String = entry_type.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
+    let safe: String = entry_type
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     format!("tool_log.{safe}")
 }

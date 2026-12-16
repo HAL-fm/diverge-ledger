@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities,
-    ServerConfig, Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler};
@@ -83,7 +83,10 @@ pub struct ReadLedgerParameters {
 }
 
 fn tool<P: JsonSchema>(name: &'static str, description: &'static str) -> Tool {
-    let schema = serde_json::to_value(schemars::schema_for!(P)).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
+    let schema = serde_json::to_value(schemars::schema_for!(P))
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
     Tool::new(name, description, Arc::new(schema))
 }
 
@@ -102,7 +105,10 @@ pub fn all() -> Vec<Tool> {
             EXPORT_LOGS,
             "Record one tool's log into the ledger, each entry once. Content (arguments, results) is recorded only as its SHA-256 unless the tool's owner set include_content. Only tools the tool_logs argument names.",
         ),
-        tool::<ReadLedgerParameters>(READ_LEDGER, "Return a page of the ledger's records as JSONL, with the ledger's public key and key id, so it can be verified anywhere."),
+        tool::<ReadLedgerParameters>(
+            READ_LEDGER,
+            "Return a page of the ledger's records as JSONL, with the ledger's public key and key id, so it can be verified anywhere.",
+        ),
     ]
 }
 
@@ -120,17 +126,25 @@ impl Server {
 }
 
 fn parameters<P: serde::de::DeserializeOwned>(request: CallToolRequestParams) -> Result<P, String> {
-    serde_json::from_value(Value::Object(request.arguments.unwrap_or_default())).map_err(|e| format!("parameters: {e}"))
+    serde_json::from_value(Value::Object(request.arguments.unwrap_or_default()))
+        .map_err(|e| format!("parameters: {e}"))
 }
 
 fn registered(state: &State) -> Result<Arguments, String> {
-    state.registered().cloned().ok_or_else(|| "the tool is not registered yet".to_string())
+    state
+        .registered()
+        .cloned()
+        .ok_or_else(|| "the tool is not registered yet".to_string())
 }
 
 /// A public key as a parameter: base64 text only, never a path.
 fn public_key(text: &str) -> Result<String, String> {
     let text = text.trim();
-    if text.len() != 44 || !text.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/' || c == '=') {
+    if text.len() != 44
+        || !text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/' || c == '=')
+    {
         return Err("public_key: base64 of 32 bytes (44 characters)".into());
     }
     crate::keys::parse_public(text)?;
@@ -183,7 +197,14 @@ async fn collect(mut rx: mpsc::Receiver<Item>) -> Result<Vec<Item>, String> {
             items.push(item);
         }
     };
-    tokio::time::timeout(EXPORT_TIMEOUT, read).await.map_err(|_| format!("the daemon did not finish within {} seconds", EXPORT_TIMEOUT.as_secs()))?;
+    tokio::time::timeout(EXPORT_TIMEOUT, read)
+        .await
+        .map_err(|_| {
+            format!(
+                "the daemon did not finish within {} seconds",
+                EXPORT_TIMEOUT.as_secs()
+            )
+        })?;
     Ok(items)
 }
 
@@ -191,14 +212,19 @@ async fn collect(mut rx: mpsc::Receiver<Item>) -> Result<Vec<Item>, String> {
 async fn export(state: &State, body: Map<String, Value>) -> Result<Value, String> {
     let arguments = registered(state)?;
     let request: diverge_sdk::daemon::endpoints::events::list::client::request::Frame =
-        serde_json::from_value(Value::Object(body)).map_err(|e| format!("body: not an events list request: {e}"))?;
+        serde_json::from_value(Value::Object(body))
+            .map_err(|e| format!("body: not an events list request: {e}"))?;
     let _writer = state.writer.lock().await;
     // Dial before anything is written: no proxy, no records.
-    let handle = state.client.daemon().await.map_err(|e| format!("the daemon could not be reached through the container proxy: {e}"))?;
+    let handle =
+        state.client.daemon().await.map_err(|e| {
+            format!("the daemon could not be reached through the container proxy: {e}")
+        })?;
     let mut sink = store::open(&arguments)?;
     sink.recorder.begin_listing();
     let (tx, rx) = mpsc::channel::<Item>(256);
-    let reader = tokio::spawn(async move { daemon::list_events_on(&handle, &request, false, tx).await });
+    let reader =
+        tokio::spawn(async move { daemon::list_events_on(&handle, &request, false, tx).await });
     let collected = collect(rx).await;
     let mut failure = match &collected {
         Err(e) => Some(e.clone()),
@@ -225,10 +251,14 @@ async fn export(state: &State, body: Map<String, Value>) -> Result<Value, String
             Item::Ended(_) => {}
         }
     }
-    let closed = sink.recorder.close(&now(), if failure.is_some() { "error" } else { "listed" })?;
+    let closed = sink
+        .recorder
+        .close(&now(), if failure.is_some() { "error" } else { "listed" })?;
     sink.append(vec![closed])?;
     if let Some(e) = failure {
-        return Err(format!("{e} (recorded as a closed record with reason \"error\")"));
+        return Err(format!(
+            "{e} (recorded as a closed record with reason \"error\")"
+        ));
     }
     Ok(json!({"appended": sink.written, "head": sink.recorder.head(), "listed": listed}))
 }
@@ -240,13 +270,18 @@ async fn export_logs(state: &State, tool: ToolRef) -> Result<Value, String> {
         return Err("the tool_logs argument does not name this tool, so its log is not read (and the program holds no grant over it)".into());
     }
     let mut of = serde_json::to_value(&tool).map_err(|e| e.to_string())?;
-    of.as_object_mut().expect("a tool is an object").insert("type".into(), json!("tool"));
+    of.as_object_mut()
+        .expect("a tool is an object")
+        .insert("type".into(), json!("tool"));
     let body = json!({ "of": of });
     let tool_value = crate::logs::tool_of(&body)?;
     let request: diverge_sdk::daemon::endpoints::logs::client::request::Frame =
         serde_json::from_value(body).map_err(|e| format!("the logs request does not form: {e}"))?;
     let _writer = state.writer.lock().await;
-    let handle = state.client.daemon().await.map_err(|e| format!("the daemon could not be reached through the container proxy: {e}"))?;
+    let handle =
+        state.client.daemon().await.map_err(|e| {
+            format!("the daemon could not be reached through the container proxy: {e}")
+        })?;
     let mut sink = store::open(&arguments)?;
     let (tx, rx) = mpsc::channel::<Item>(256);
     let reader = tokio::spawn(async move { daemon::logs_on(&handle, &request, tx).await });
@@ -260,18 +295,30 @@ async fn export_logs(state: &State, tool: ToolRef) -> Result<Value, String> {
             for item in items {
                 match item {
                     Item::Log(frame) => {
-                        let records = sink.recorder.apply_logs(&tool_value, std::slice::from_ref(&frame), arguments.include_content, &now())?;
+                        let records = sink.recorder.apply_logs(
+                            &tool_value,
+                            std::slice::from_ref(&frame),
+                            arguments.include_content,
+                            &now(),
+                        )?;
                         sink.append(records)?;
                     }
                     Item::Frame(_) => return Err("an events frame on a logs export".into()),
                     Item::Ended(_) => {}
                 }
             }
-            reader.await.map_err(|e| e.to_string()).and_then(|r| r).err()
+            reader
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r)
+                .err()
         }
     };
     match failure {
-        Some(e) => Err(format!("{e} ({} records were appended before it)", sink.written)),
+        Some(e) => Err(format!(
+            "{e} ({} records were appended before it)",
+            sink.written
+        )),
         None => Ok(json!({"appended": sink.written, "head": sink.recorder.head()})),
     }
 }
@@ -283,16 +330,27 @@ impl ServerHandler for Server {
             .with_instructions(INSTRUCTIONS)
     }
 
-    async fn list_tools(&self, _request: Option<PaginatedRequestParams>, _context: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
         Ok(ListToolsResult::with_all_items(all()))
     }
 
     /// One tool, by name, on a task of its own that is waited for, so a
     /// request dropped part way does not leave a write half made. The call's
     /// own failure is its error result, for the caller to read.
-    async fn call_tool(&self, request: CallToolRequestParams, _context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
         if !all().iter().any(|t| t.name == request.name) {
-            return Err(ErrorData::invalid_params(format!("diverge-ledger has no tool named {}", request.name), None));
+            return Err(ErrorData::invalid_params(
+                format!("diverge-ledger has no tool named {}", request.name),
+                None,
+            ));
         }
         let state = Arc::clone(&self.state);
         let outcome = match tokio::spawn(async move { call(&state, request).await }).await {

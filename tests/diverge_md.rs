@@ -29,24 +29,55 @@ fn diverge_md_is_a_tool_document_diverge_accepts() {
 #[test]
 fn diverge_md_matches_the_programs_schema() {
     let front = frontmatter();
-    assert_eq!(front["schema"], arguments::schema(), "run `cargo build && python3 scripts/gen_diverge_md.py` after changing the arguments");
-    let mut members: Vec<&str> = front.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(
+        front["schema"],
+        arguments::schema(),
+        "run `cargo build && python3 scripts/gen_diverge_md.py` after changing the arguments"
+    );
+    let mut members: Vec<&str> = front
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
     members.sort_unstable();
-    assert_eq!(members, ["description", "disk", "memory", "mode", "name", "schema", "scope", "type"]);
+    assert_eq!(
+        members,
+        [
+            "description",
+            "disk",
+            "memory",
+            "mode",
+            "name",
+            "schema",
+            "scope",
+            "type"
+        ]
+    );
     assert_eq!(front["type"], "tool");
     assert_eq!(front["scope"], "template");
     assert_eq!(front["mode"], "lazy");
     assert_eq!(front["name"], env!("CARGO_PKG_NAME"));
-    assert_eq!(front["name"], diverge_ledger::server::NAME, "the image's name is the MCP server's name");
+    assert_eq!(
+        front["name"],
+        diverge_ledger::server::NAME,
+        "the image's name is the MCP server's name"
+    );
     assert_eq!(front["schema"]["additionalProperties"], false);
-    assert!(front["schema"].get("required").is_none(), "every argument has a default: {{}} is a whole template");
+    assert!(
+        front["schema"].get("required").is_none(),
+        "every argument has a default: {{}} is a whole template"
+    );
     // The body is the hand-written one the generator appends.
     assert!(DOCUMENT.ends_with(include_str!("../.diverge-body.md")));
 }
 
 #[test]
 fn every_base_image_is_pinned_and_the_build_is_locked() {
-    let froms: Vec<&str> = CONTAINERFILE.lines().filter(|l| l.starts_with("FROM ")).collect();
+    let froms: Vec<&str> = CONTAINERFILE
+        .lines()
+        .filter(|l| l.starts_with("FROM "))
+        .collect();
     assert_eq!(froms.len(), 2);
     for from in froms {
         assert!(from.contains("@sha256:"), "not pinned by digest: {from}");
@@ -54,7 +85,10 @@ fn every_base_image_is_pinned_and_the_build_is_locked() {
     assert!(CONTAINERFILE.contains("--locked"));
     assert!(CONTAINERFILE.contains("COPY .diverge /.diverge"));
     assert!(CONTAINERFILE.contains(r#"ENTRYPOINT ["/usr/local/bin/diverge-ledger", "serve"]"#));
-    assert!(!CONTAINERFILE.contains("EXPOSE"), "only the proxy dials the program, on the loopback");
+    assert!(
+        !CONTAINERFILE.contains("EXPOSE"),
+        "only the proxy dials the program, on the loopback"
+    );
 }
 
 #[test]
@@ -82,7 +116,10 @@ fn permissions_are_least_privilege_and_decode_as_grants() {
     let template = "a".repeat(64);
     for (tool_logs, expected) in [
         (json!("none"), json!([{"events": ["list"]}])),
-        (json!("any"), json!([{"events": ["list"]}, {"tools": {"actions": ["logs"], "within": "any"}}])),
+        (
+            json!("any"),
+            json!([{"events": ["list"]}, {"tools": {"actions": ["logs"], "within": "any"}}]),
+        ),
         (
             json!([{"template": template, "owner": "template"}, {"template": template, "owner": {"agent": {"template": "b", "index": 2}}}]),
             json!([{"events": ["list"]}, {"tools": {"actions": ["logs"], "within": {"tools": [

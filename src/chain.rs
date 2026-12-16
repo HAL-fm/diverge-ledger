@@ -34,7 +34,8 @@ use crate::frames::{Change, DivergeEvent};
 use crate::keys;
 
 /// The hash a first record names as its previous one.
-pub const GENESIS_PREV: &str = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+pub const GENESIS_PREV: &str =
+    "sha256:0000000000000000000000000000000000000000000000000000000000000000";
 
 pub const TYPE_PREFIX: &str = "io.github.diverge-ledger.";
 
@@ -103,7 +104,10 @@ pub fn content_bytes(record: &Record) -> Result<Vec<u8>, String> {
 
 /// `sha256:` and the hex SHA-256 of the record's content.
 pub fn record_hash(record: &Record) -> Result<String, String> {
-    Ok(format!("sha256:{}", hex::encode(Sha256::digest(content_bytes(record)?))))
+    Ok(format!(
+        "sha256:{}",
+        hex::encode(Sha256::digest(content_bytes(record)?))
+    ))
 }
 
 pub fn source_for(ledger: &str) -> String {
@@ -111,7 +115,15 @@ pub fn source_for(ledger: &str) -> String {
 }
 
 /// An unsigned record at `seq`, following `prev`.
-fn base(ledger: &str, seq: u64, prev: &str, kind: &str, subject: Option<String>, time: &str, data: Value) -> Record {
+fn base(
+    ledger: &str,
+    seq: u64,
+    prev: &str,
+    kind: &str,
+    subject: Option<String>,
+    time: &str,
+    data: Value,
+) -> Record {
     Record {
         specversion: "1.0".into(),
         id: format!("{ledger}-{seq}"),
@@ -142,8 +154,24 @@ pub fn genesis(ledger: &str, time: &str, daemon: Option<&str>) -> Record {
 }
 
 /// A record of one tool log entry.
-pub fn tool_log(ledger: &str, seq: u64, prev: &str, time: &str, entry_type: &str, subject: String, data: Value) -> Record {
-    base(ledger, seq, prev, &crate::logs::type_suffix(entry_type), Some(subject), time, data)
+pub fn tool_log(
+    ledger: &str,
+    seq: u64,
+    prev: &str,
+    time: &str,
+    entry_type: &str,
+    subject: String,
+    data: Value,
+) -> Record {
+    base(
+        ledger,
+        seq,
+        prev,
+        &crate::logs::type_suffix(entry_type),
+        Some(subject),
+        time,
+        data,
+    )
 }
 
 /// A record of one observation of one edge.
@@ -176,17 +204,41 @@ pub fn edge(
     if let Some(id) = supersedes {
         map.insert("supersedes".into(), json!(id));
     }
-    base(ledger, seq, prev, kind, Some(format!("edge:{}", event.id)), time, data)
+    base(
+        ledger,
+        seq,
+        prev,
+        kind,
+        Some(format!("edge:{}", event.id)),
+        time,
+        data,
+    )
 }
 
 /// The daemon said the listing is whole.
 pub fn listed(ledger: &str, seq: u64, prev: &str, time: &str) -> Record {
-    base(ledger, seq, prev, "listed", None, time, json!({ "listed": true }))
+    base(
+        ledger,
+        seq,
+        prev,
+        "listed",
+        None,
+        time,
+        json!({ "listed": true }),
+    )
 }
 
 /// The watch ended.
 pub fn closed(ledger: &str, seq: u64, prev: &str, time: &str, reason: &str) -> Record {
-    base(ledger, seq, prev, "closed", None, time, json!({ "reason": reason }))
+    base(
+        ledger,
+        seq,
+        prev,
+        "closed",
+        None,
+        time,
+        json!({ "reason": reason }),
+    )
 }
 
 /// Sign a record in place.

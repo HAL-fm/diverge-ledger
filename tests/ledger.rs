@@ -18,7 +18,8 @@ fn key() -> SigningKey {
 }
 
 fn build(parts: &[(&str, bool)]) -> Vec<Record> {
-    let (mut recorder, genesis) = Recorder::create("demo", key(), "2026-12-15T11:00:00Z", Some("demo-daemon")).unwrap();
+    let (mut recorder, genesis) =
+        Recorder::create("demo", key(), "2026-12-15T11:00:00Z", Some("demo-daemon")).unwrap();
     let mut records = vec![genesis];
     for (name, new_listing) in parts {
         if *new_listing {
@@ -93,7 +94,13 @@ fn a_fresh_listing_marks_edges_the_daemon_no_longer_has_absent() {
     let records = build(&[("watch-2.jsonl", false), ("listing-3.jsonl", true)]);
     let report = verify::verify(&records, None).unwrap();
     assert_eq!(standing(&report, 2), Standing::Absent);
-    assert_eq!(records.iter().filter(|r| r.kind.ends_with("edge.absent")).count(), 1);
+    assert_eq!(
+        records
+            .iter()
+            .filter(|r| r.kind.ends_with("edge.absent"))
+            .count(),
+        1
+    );
     assert_eq!(standing(&report, 3), Standing::Revoked);
 }
 
@@ -106,7 +113,10 @@ fn unchanged_frames_add_nothing() {
 }
 
 fn to_jsonl(records: &[Record]) -> String {
-    records.iter().map(|r| serde_json::to_string(r).unwrap() + "\n").collect()
+    records
+        .iter()
+        .map(|r| serde_json::to_string(r).unwrap() + "\n")
+        .collect()
 }
 
 #[test]
@@ -166,7 +176,8 @@ fn rewriting_the_whole_chain_with_another_key_passes_only_without_a_trusted_key(
     // Whoever holds a key can write a consistent ledger; only a key the
     // verifier trusts out of band ties it to its author.
     let forger = SigningKey::from_bytes(&[9u8; 32]);
-    let (mut recorder, genesis) = Recorder::create("demo", forger, "2026-12-15T11:00:00Z", None).unwrap();
+    let (mut recorder, genesis) =
+        Recorder::create("demo", forger, "2026-12-15T11:00:00Z", None).unwrap();
     let mut records = vec![genesis];
     for frame in fixture("listing-1.jsonl") {
         records.extend(recorder.apply(&frame, "2026-12-15T11:00:01Z").unwrap());
@@ -225,26 +236,81 @@ fn the_cli_exports_and_verifies() {
     let bin = env!("CARGO_BIN_EXE_diverge-ledger");
     let run = |args: &[&str]| Command::new(bin).args(args).output().unwrap();
 
-    assert!(run(&["keygen", "--out", key_path.to_str().unwrap()]).status.success());
+    assert!(
+        run(&["keygen", "--out", key_path.to_str().unwrap()])
+            .status
+            .success()
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        assert_eq!(std::fs::metadata(&key_path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(&key_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
-    assert!(!run(&["keygen", "--out", key_path.to_str().unwrap()]).status.success(), "never overwrites a key");
+    assert!(
+        !run(&["keygen", "--out", key_path.to_str().unwrap()])
+            .status
+            .success(),
+        "never overwrites a key"
+    );
 
     let k = key_path.to_str().unwrap();
     let l = ledger.to_str().unwrap();
-    let out = run(&["export", "--ledger", l, "--key", k, "--name", "cli", "--from-frames", "tests/fixtures/listing-1.jsonl"]);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let out = run(&["export", "--ledger", l, "--key", k, "--from-frames", "tests/fixtures/watch-2.jsonl"]);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let out = run(&["export", "--ledger", l, "--key", k, "--from-frames", "tests/fixtures/listing-3.jsonl", "--new-listing"]);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let out = run(&[
+        "export",
+        "--ledger",
+        l,
+        "--key",
+        k,
+        "--name",
+        "cli",
+        "--from-frames",
+        "tests/fixtures/listing-1.jsonl",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = run(&[
+        "export",
+        "--ledger",
+        l,
+        "--key",
+        k,
+        "--from-frames",
+        "tests/fixtures/watch-2.jsonl",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = run(&[
+        "export",
+        "--ledger",
+        l,
+        "--key",
+        k,
+        "--from-frames",
+        "tests/fixtures/listing-3.jsonl",
+        "--new-listing",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     let pubkey = String::from_utf8(run(&["pubkey", "--key", k]).stdout).unwrap();
     let out = run(&["verify", l, "--pubkey", pubkey.trim(), "--json"]);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(report["verified"], true);
     assert_eq!(report["trusted_key_checked"], true);
@@ -257,7 +323,15 @@ fn the_cli_exports_and_verifies() {
     let out = run(&["verify", l]);
     assert!(!out.status.success());
     // and refuse to append to it
-    let out = run(&["export", "--ledger", l, "--key", k, "--from-frames", "tests/fixtures/listing-1.jsonl"]);
+    let out = run(&[
+        "export",
+        "--ledger",
+        l,
+        "--key",
+        k,
+        "--from-frames",
+        "tests/fixtures/listing-1.jsonl",
+    ]);
     assert!(!out.status.success());
     let _ = std::fs::remove_dir_all(&dir);
 }
