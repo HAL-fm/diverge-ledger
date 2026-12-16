@@ -77,6 +77,11 @@ Each ledger is a JSONL file: one CloudEvent per line.
 | `…ledger.listed` | | the daemon said the listing is whole |
 | `…ledger.closed` | | the export ended, with why |
 
+The genesis's `daemon` label is `--daemon-label`, which is optional and
+written only there. Without it the genesis records `"daemon": null`, so
+pass it for a ledger you intend to share: two ledgers with a null origin
+are otherwise indistinguishable.
+
 Superseded and revoked are kept apart on purpose. A superseded record was
 replaced by a later state of the same edge, and the edge still exists. A
 revoked edge is gone, and with it every earlier record of it. `absent`
@@ -256,7 +261,7 @@ private; anyone holding it can write a ledger that verifies under it.
 
 ### Ed25519 and Diverge's ML-DSA-87 keys
 
-Diverge 1.0.4 identity keys are ML-DSA-87 (FIPS 204), a post-quantum
+Diverge 1.0.5 identity keys are ML-DSA-87 (FIPS 204), a post-quantum
 signature scheme. They *could* sign ledger records, and that would tie a
 ledger to an identity the daemon and its issuer already know. This
 version uses Ed25519 instead, for three reasons:
@@ -290,10 +295,16 @@ they are answered, run `diverge-ledger` as a client beside the daemon.
 - `events list` and tool logs are recorded. Agent logs and command
   logs are not.
 - One signing key per ledger; no key rotation.
-- Not tested against a live daemon yet. The daemon path uses
-  `diverge-sdk` 1.0.5's own dial, handshake, `events list` and `logs` clients. The
-  frame parsing, recording, chaining, signing and verification are tested
-  with fixture frames in the form the CLI prints.
+- **Exercised against a live daemon** on Diverge 1.0.5 (`diverge-sdk`
+  1.0.5): the dial, ML-DSA-87 handshake, `events list` and `logs` clients
+  read the daemon's own event graph and a real tool log, and `verify`
+  agrees with `diverge run events list` edge for edge — counts included —
+  with every tool call paired to its answer. Frame parsing, recording,
+  chaining, signing and verification are also covered by fixture frames in
+  the form the CLI prints. Coverage is one daemon, one tool log and a
+  single snapshot plus a one-shot log read; `--watch` over a long run, a
+  multi-platform provider and ledgers past a few dozen records are not yet
+  exercised.
 - Verification is by this program only. The canonical form is simple
   enough to reimplement, but no second implementation exists yet.
 
