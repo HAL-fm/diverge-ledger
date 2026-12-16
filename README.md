@@ -1,5 +1,7 @@
 # diverge-ledger
 
+[![ci](https://github.com/HAL-fm/diverge-ledger/actions/workflows/ci.yml/badge.svg)](https://github.com/HAL-fm/diverge-ledger/actions/workflows/ci.yml)
+
 A provenance ledger for [Diverge](https://github.com/divergenetwork/Diverge)
 daemon events and tool logs: it exports them as [CloudEvents 1.0](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md),
 hash-chains them, and signs each record, so anyone you give the ledger and
@@ -7,7 +9,11 @@ the public key to can check it offline, without the daemon and without
 trusting whoever sent the file.
 
 Status: early (0.1.0). Built against Diverge 1.0.5 (`diverge-sdk` pinned
-to `=1.0.5`).
+to `=1.0.5`), and exercised against a live daemon: a 50-record ledger over
+four event edges and one tool log's six calls, verified offline against its
+published key, with `verify` agreeing with `diverge run events list` edge
+for edge. See [Limitations](#limitations) for what that does and does not
+cover.
 
 ## What Diverge records, and what this adds
 

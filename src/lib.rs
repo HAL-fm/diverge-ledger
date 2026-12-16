@@ -2,8 +2,8 @@
 //! a Diverge daemon reports.
 
 pub mod chain;
-pub mod frames;
 pub mod daemon;
+pub mod frames;
 pub mod keys;
 pub mod logs;
 pub mod recorder;

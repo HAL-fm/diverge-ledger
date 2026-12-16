@@ -53,12 +53,25 @@ pub struct Recorder {
 
 impl Recorder {
     /// A recorder for a new ledger: its first record is the genesis.
-    pub fn create(ledger: &str, key: SigningKey, time: &str, daemon: Option<&str>) -> Result<(Recorder, Record), String> {
+    pub fn create(
+        ledger: &str,
+        key: SigningKey,
+        time: &str,
+        daemon: Option<&str>,
+    ) -> Result<(Recorder, Record), String> {
         let mut genesis = chain::genesis(ledger, time, daemon);
         chain::sign(&mut genesis, &key)?;
         let prev_hash = chain::record_hash(&genesis)?;
         Ok((
-            Recorder { ledger: ledger.into(), next_seq: 1, prev_hash, known: BTreeMap::new(), listing: Some(BTreeSet::new()), logs: BTreeMap::new(), key },
+            Recorder {
+                ledger: ledger.into(),
+                next_seq: 1,
+                prev_hash,
+                known: BTreeMap::new(),
+                listing: Some(BTreeSet::new()),
+                logs: BTreeMap::new(),
+                key,
+            },
             genesis,
         ))
     }
@@ -78,7 +91,16 @@ impl Recorder {
             known: state
                 .edges
                 .into_iter()
-                .map(|(id, e)| (id, Known { event: e.event, record_id: e.record_id, live: e.live }))
+                .map(|(id, e)| {
+                    (
+                        id,
+                        Known {
+                            event: e.event,
+                            record_id: e.record_id,
+                            live: e.live,
+                        },
+                    )
+                })
                 .collect(),
             listing: None,
             key,
@@ -93,10 +115,33 @@ impl Recorder {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn edge_record(&mut self, time: &str, change: Option<Change>, standing: Standing, event: &DivergeEvent, previous_count: Option<u64>, supersedes: Option<String>, anomaly: Option<&str>) -> Result<Record, String> {
-        let mut record = chain::edge(&self.ledger, self.next_seq, &self.prev_hash, time, change, standing, event, previous_count, supersedes.as_deref());
+    fn edge_record(
+        &mut self,
+        time: &str,
+        change: Option<Change>,
+        standing: Standing,
+        event: &DivergeEvent,
+        previous_count: Option<u64>,
+        supersedes: Option<String>,
+        anomaly: Option<&str>,
+    ) -> Result<Record, String> {
+        let mut record = chain::edge(
+            &self.ledger,
+            self.next_seq,
+            &self.prev_hash,
+            time,
+            change,
+            standing,
+            event,
+            previous_count,
+            supersedes.as_deref(),
+        );
         if let Some(anomaly) = anomaly {
-            record.data.as_object_mut().expect("object").insert("anomaly".into(), serde_json::json!(anomaly));
+            record
+                .data
+                .as_object_mut()
+                .expect("object")
+                .insert("anomaly".into(), serde_json::json!(anomaly));
         }
         self.seal(record)
     }
@@ -114,14 +159,48 @@ impl Recorder {
                         if known.as_ref().is_some_and(|k| !k.live) {
                             return Ok(out);
                         }
-                        let record = self.edge_record(time, Some(*change), Standing::Revoked, event, known.as_ref().map(|k| k.event.count), known.as_ref().map(|k| k.record_id.clone()), None)?;
-                        self.known.insert(event.id, Known { event: event.clone(), record_id: record.id.clone(), live: false });
+                        let record = self.edge_record(
+                            time,
+                            Some(*change),
+                            Standing::Revoked,
+                            event,
+                            known.as_ref().map(|k| k.event.count),
+                            known.as_ref().map(|k| k.record_id.clone()),
+                            None,
+                        )?;
+                        self.known.insert(
+                            event.id,
+                            Known {
+                                event: event.clone(),
+                                record_id: record.id.clone(),
+                                live: false,
+                            },
+                        );
                         out.push(record);
                     }
                     (_, None) => {
-                        let standing = if *change == Change::Changed { Standing::Superseded } else { Standing::Current };
-                        let record = self.edge_record(time, Some(*change), standing, event, None, None, None)?;
-                        self.known.insert(event.id, Known { event: event.clone(), record_id: record.id.clone(), live: true });
+                        let standing = if *change == Change::Changed {
+                            Standing::Superseded
+                        } else {
+                            Standing::Current
+                        };
+                        let record = self.edge_record(
+                            time,
+                            Some(*change),
+                            standing,
+                            event,
+                            None,
+                            None,
+                            None,
+                        )?;
+                        self.known.insert(
+                            event.id,
+                            Known {
+                                event: event.clone(),
+                                record_id: record.id.clone(),
+                                live: true,
+                            },
+                        );
                         out.push(record);
                     }
                     (_, Some(known)) => {
@@ -130,13 +209,30 @@ impl Recorder {
                         }
                         let anomaly = if event.count < known.event.count {
                             Some("count_decreased")
-                        } else if known.event.sender != event.sender || known.event.receiver != event.receiver {
+                        } else if known.event.sender != event.sender
+                            || known.event.receiver != event.receiver
+                        {
                             Some("parties_changed")
                         } else {
                             None
                         };
-                        let record = self.edge_record(time, Some(*change), Standing::Superseded, event, Some(known.event.count), Some(known.record_id.clone()), anomaly)?;
-                        self.known.insert(event.id, Known { event: event.clone(), record_id: record.id.clone(), live: true });
+                        let record = self.edge_record(
+                            time,
+                            Some(*change),
+                            Standing::Superseded,
+                            event,
+                            Some(known.event.count),
+                            Some(known.record_id.clone()),
+                            anomaly,
+                        )?;
+                        self.known.insert(
+                            event.id,
+                            Known {
+                                event: event.clone(),
+                                record_id: record.id.clone(),
+                                live: true,
+                            },
+                        );
                         out.push(record);
                     }
                 }
@@ -150,15 +246,32 @@ impl Recorder {
                         .map(|(id, k)| (*id, k.clone()))
                         .collect();
                     for (id, known) in missing {
-                        let record = self.edge_record(time, None, Standing::Absent, &known.event, Some(known.event.count), Some(known.record_id.clone()), None)?;
-                        self.known.insert(id, Known { live: false, record_id: record.id.clone(), ..known });
+                        let record = self.edge_record(
+                            time,
+                            None,
+                            Standing::Absent,
+                            &known.event,
+                            Some(known.event.count),
+                            Some(known.record_id.clone()),
+                            None,
+                        )?;
+                        self.known.insert(
+                            id,
+                            Known {
+                                live: false,
+                                record_id: record.id.clone(),
+                                ..known
+                            },
+                        );
                         out.push(record);
                     }
                 }
                 let record = chain::listed(&self.ledger, self.next_seq, &self.prev_hash, time);
                 out.push(self.seal(record)?);
             }
-            Frame::Forbidden => return Err("forbidden: the account holds no `list` grant over events".into()),
+            Frame::Forbidden => {
+                return Err("forbidden: the account holds no `list` grant over events".into());
+            }
             Frame::Error(error) => return Err(format!("the daemon answered an error: {error}")),
         }
         Ok(out)
@@ -188,7 +301,13 @@ impl Recorder {
     /// An entry already recorded with the same digest adds nothing; one
     /// recorded with a different digest is an error, since a log entry
     /// never changes.
-    pub fn apply_logs(&mut self, tool: &serde_json::Value, frames: &[crate::logs::LogFrame], include_content: bool, time: &str) -> Result<Vec<Record>, String> {
+    pub fn apply_logs(
+        &mut self,
+        tool: &serde_json::Value,
+        frames: &[crate::logs::LogFrame],
+        include_content: bool,
+        time: &str,
+    ) -> Result<Vec<Record>, String> {
         let mut out = Vec::new();
         let key = crate::logs::tool_key(tool)?;
         for frame in frames {
@@ -198,7 +317,10 @@ impl Recorder {
                         return Err(format!("a {kind} log entry: only tool logs are recorded"));
                     }
                     let built = crate::logs::record_data(tool, entry, include_content)?;
-                    let digest = built.data["entry_sha256"].as_str().expect("digest").to_string();
+                    let digest = built.data["entry_sha256"]
+                        .as_str()
+                        .expect("digest")
+                        .to_string();
                     if let Some(seen) = self.logs.get(&key).and_then(|m| m.get(&built.logs_index)) {
                         if seen.entry_sha256 == digest {
                             continue;
@@ -209,14 +331,34 @@ impl Recorder {
                         ));
                     }
                     let subject = format!("tool-log:{}:{}", key_digest(&key), built.logs_index);
-                    let record = chain::tool_log(&self.ledger, self.next_seq, &self.prev_hash, time, &built.entry_type, subject, built.data);
+                    let record = chain::tool_log(
+                        &self.ledger,
+                        self.next_seq,
+                        &self.prev_hash,
+                        time,
+                        &built.entry_type,
+                        subject,
+                        built.data,
+                    );
                     let record = self.seal(record)?;
-                    self.logs.entry(key.clone()).or_default().insert(built.logs_index, LoggedEntry { entry_sha256: digest, record_id: record.id.clone() });
+                    self.logs.entry(key.clone()).or_default().insert(
+                        built.logs_index,
+                        LoggedEntry {
+                            entry_sha256: digest,
+                            record_id: record.id.clone(),
+                        },
+                    );
                     out.push(record);
                 }
                 crate::logs::LogFrame::Watch => {}
-                crate::logs::LogFrame::Forbidden => return Err("forbidden: the account holds no `logs` grant over this tool".into()),
-                crate::logs::LogFrame::Error(e) => return Err(format!("the daemon answered an error: {e}")),
+                crate::logs::LogFrame::Forbidden => {
+                    return Err(
+                        "forbidden: the account holds no `logs` grant over this tool".into(),
+                    );
+                }
+                crate::logs::LogFrame::Error(e) => {
+                    return Err(format!("the daemon answered an error: {e}"));
+                }
             }
         }
         Ok(out)
