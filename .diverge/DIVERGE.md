@@ -192,4 +192,5 @@ Take the JSONL from `read_ledger` and run the CLI anywhere:
 diverge-ledger verify ledger.jsonl --pubkey <public_key>
 ```
 
-Source and the CLI: https://github.com/HAL-fm/diverge-ledger
+Image: `registry.diverge.network/joeberg/diverge-ledger`. Source and the CLI:
+https://github.com/HAL-fm/diverge-ledger

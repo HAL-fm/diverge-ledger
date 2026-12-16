@@ -350,6 +350,9 @@ All optional; `{}` is a whole template. None is a credential.
 
 ### The image
 
+Published as `registry.diverge.network/joeberg/diverge-ledger` (not yet
+released).
+
 `Containerfile` and `.diverge/` sit beside `Cargo.toml` at the repository
 root, so the upstream release workflow fits with `FOLDER` set to `.`. Base
 images are pinned by digest (the same ones local-llm-keyring pins), the
@@ -402,8 +405,9 @@ None of these has run yet:
    under the same key.
 7. Steps 7 to 9 of diverge-development (registry repository, trusted
    publisher, release workflow) to publish at
-   `registry.diverge.network/<namespace>/diverge-ledger`. The workflow is
-   not in this repository yet.
+   `registry.diverge.network/joeberg/diverge-ledger` (namespace `joeberg`,
+   registry repository `diverge-ledger`, workflow `FOLDER` `.`). The
+   workflow is not in this repository yet.
 
 ## Limitations
 
