@@ -1,4 +1,11 @@
-//! Reading `events list` from a daemon.
+//! Reading `events list` and tool logs from a daemon.
+//!
+//! Two ways in. The CLI dials the daemon as a client ([`subscribe`],
+//! [`subscribe_logs`]). The tool server, inside its container, dials the
+//! daemon through the container proxy at `ws://127.0.0.1:80/daemon`
+//! (`diverge_sdk::container_proxy::inside::Client::daemon`), where it is
+//! served under the grants it declared at `/register`, and runs the same
+//! requests on that handle ([`list_events_on`], [`logs_on`]).
 //!
 //! The connection is Diverge's own: `diverge-sdk` dials the daemon's
 //! WebSocket (port 14980 by default), performs the handshake with an
@@ -10,6 +17,7 @@
 use diverge_sdk::daemon::endpoints::events::list;
 use diverge_sdk::identities::{Identities, Name, Presenter};
 use diverge_sdk::wire::client::dial::dial;
+use diverge_sdk::wire::client::handle::Handle;
 use futures_util::StreamExt as _;
 use tokio::sync::mpsc;
 
@@ -49,8 +57,14 @@ pub async fn subscribe(target: Target, body: Option<String>, watch: bool, tx: mp
         .await
         .map_err(|e| format!("dialling {}: {e:?}", target.address))?;
     tokio::spawn(run);
+    list_events_on(&handle, &request, watch, tx).await
+}
 
-    let (mut stream, cancel) = list::client::execute::execute(&handle, &request)
+/// `events list` on a daemon connection already open: the CLI's own
+/// dial, or the container proxy's. Frames are sent on `tx` as they
+/// arrive; without `watch`, it returns once the listing is complete.
+pub async fn list_events_on(handle: &Handle, request: &list::client::request::Frame, watch: bool, tx: mpsc::Sender<Item>) -> Result<(), String> {
+    let (mut stream, cancel) = list::client::execute::execute(handle, request)
         .await
         .map_err(|e| format!("opening events list: {e:?}"))?;
 
@@ -94,7 +108,14 @@ pub async fn subscribe_logs(target: Target, body: String, tx: mpsc::Sender<Item>
         .await
         .map_err(|e| format!("dialling {}: {e:?}", target.address))?;
     tokio::spawn(run);
-    let (mut stream, cancel) = logs::client::execute::execute(&handle, &request)
+    logs_on(&handle, &request, tx).await
+}
+
+/// One `logs` request on a daemon connection already open. Entries are
+/// sent on `tx` as printed-form frames.
+pub async fn logs_on(handle: &Handle, request: &diverge_sdk::daemon::endpoints::logs::client::request::Frame, tx: mpsc::Sender<Item>) -> Result<(), String> {
+    use diverge_sdk::daemon::endpoints::logs;
+    let (mut stream, cancel) = logs::client::execute::execute(handle, request)
         .await
         .map_err(|e| format!("opening logs: {e:?}"))?;
     let outcome = loop {

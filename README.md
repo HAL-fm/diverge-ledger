@@ -6,8 +6,10 @@ hash-chains them, and signs each record, so anyone you give the ledger and
 the public key to can check it offline, without the daemon and without
 trusting whoever sent the file.
 
-Status: early (0.1.0). Built against Diverge 1.0.4 (`diverge-sdk` pinned
-to `=1.0.4`).
+Status: early (0.1.0). Built against Diverge 1.0.5 (`diverge-sdk` pinned
+to `=1.0.5`). Runs two ways: as a CLI beside a daemon, and as a Diverge
+tool image (`diverge-ledger serve`), described under
+[As a Diverge tool](#as-a-diverge-tool).
 
 ## What Diverge records, and what this adds
 
@@ -276,22 +278,140 @@ post-quantum.
 
 ## As a Diverge tool
 
-A Diverge *tool* is a container image whose `/.diverge/DIVERGE.md`
-declares `"type": "tool"`, and it is published to the Diverge registry as
-an image. `tool/` sketches that packaging: a `DIVERGE.md` and a
-`Containerfile`. It is **not built or tested**. A tool reaches its daemon
-through the container proxy, as the tool, not as an account holding
-`list` over events. Whether a tool can be granted that, and how the
-ledger and its key would be kept on a volume, are open questions. Until
-they are answered, run `diverge-ledger` as a client beside the daemon.
+The same binary is the program of a Diverge tool image. `diverge-ledger
+serve` is the image's entrypoint: an HTTP server on the container's
+loopback, at `$PORT` or 8080, answering the container contract.
+
+- `POST /register`, once: validates the arguments (a refusal names the
+  member and is the tool's start error), makes the ledger folder and key,
+  and answers the grants the program holds. A second registration is
+  `409 {"kind":"registered"}`.
+- `/mcp`: an MCP server over Streamable HTTP, up before registration,
+  whose `initialize` names it `diverge-ledger`. Agents see its tools as
+  `diverge-ledger_<tool>`. Sessions never time out.
+
+| MCP tool | what it does | needs the daemon |
+|---|---|---|
+| `verify` | Chain, signatures and standings of a ledger: the tool's own (no parameters), or JSONL passed as `ledger`, under `public_key` (base64) when given. A ledger that fails answers `{"verified": false, "error": …}`. | no |
+| `export` | One complete `events list` (optional `body`, the request as `diverge run events list` takes it) into the tool's ledger; edges no longer listed are recorded `absent`. Never held open. | yes |
+| `export_logs` | One tool's log (`tool`: `{"template":…,"owner":…}`) into the ledger, each entry once, digests only unless `include_content`. Only tools `tool_logs` names. | yes |
+| `read_ledger` | A page of records as JSONL (`offset`, `limit` up to 5000), with the public key and key id, to verify anywhere. | no |
+
+### How the tool reaches the daemon's data
+
+This was the open question, and the specification answers it. A tool's
+program may open the daemon protocol through the container proxy, at
+`ws://127.0.0.1:80/daemon` (`diverge_sdk::container_proxy::inside::Client::daemon`),
+and is served there under **exactly the grants it declared** in its
+`/register` answer, with no credential (Diverge 1.0.5 specification, Images
+→ Program → Permissions, and Images → Proxy → Daemon). The fifteen grant
+kinds include `events`, whose one action `list` permits `events list`, and
+`tools`, whose actions include `logs`. So the program declares:
+
+- `{"events":["list"]}`, always;
+- `{"tools":{"actions":["logs"],"within":"any"}}` when `tool_logs` is
+  `"any"`, or `"within":{"tools":[…]}` over exactly the tools it lists, and
+  nothing over tools when it is `"none"` (the default);
+- **nothing over agents.** Agent logs carry conversation content and are
+  never recorded.
+
+Then `export` and `export_logs` run the same `events list` and `logs`
+requests the CLI runs, on the proxy's connection instead of a dialled one.
+
+The gaps that remain are about what a live daemon does, not what the
+contract allows:
+
+- The specification leaves what each action permits to the reference
+  daemon. Its source (upstream `diverge-daemon`, `judge/events.rs` and
+  `serve/events/list.rs`, read at commit 4b126beaa) judges a container by
+  the grants its program declared, and a grant over the events "names
+  nothing and reaches no narrower than the whole": holding `list` lists
+  the daemon's whole graph, filtered only by the request's own filter. That
+  is read from source, not yet seen on a live 1.0.5 daemon.
+- Each `export` is one complete listing, not a held-open watch, so changes
+  between exports are seen as their end state. Call `export` on a schedule
+  (an agent with the example `alarm` tool, say) for a steady record.
+- The key and the ledger live in the `directory` argument. Without a volume
+  mounted there, a redeployed container starts a new ledger under a new
+  key. The key never leaves the container; only its public half is given
+  out.
+
+### Arguments
+
+All optional; `{}` is a whole template. None is a credential.
+
+| argument | default | meaning |
+|---|---|---|
+| `ledger_name` | `diverge` | In every record's id and `source`. |
+| `daemon_label` | none | Written in the genesis only. |
+| `directory` | `/var/lib/diverge-ledger` | Holds `ledger.jsonl` and `ledger.key`. Mount a volume here. |
+| `tool_logs` | `"none"` | `"none"`, `"any"`, or a list of `{"template":…,"owner":…}`. Sets the `logs` grant. |
+| `include_content` | `false` | Record tool-log content, not only digests. |
+
+### The image
+
+`Containerfile` and `.diverge/` sit beside `Cargo.toml` at the repository
+root, so the upstream release workflow fits with `FOLDER` set to `.`. Base
+images are pinned by digest (the same ones local-llm-keyring pins), the
+build is `--locked`, and both are multi-platform, so the workflow's
+linux/amd64 and linux/arm64 builds use the same file. `.diverge/DIVERGE.md`
+is generated from the program's own schema and copied whole, so every
+platform ships it byte for byte:
+
+```bash
+cargo build && python3 scripts/gen_diverge_md.py   # after changing the arguments
+cargo test                                         # tests/diverge_md.rs checks it matches
+podman build -f Containerfile .                    # or: diverge run images build
+```
+
+### Testing it on your own machine
+
+Be the proxy yourself:
+
+```bash
+PORT=8080 diverge-ledger serve &
+curl -sS -H 'content-type: application/json' localhost:8080/register -d '{"arguments":{"directory":"/tmp/ledger"},"template":"'$(printf '0%.0s' {1..64})'","owner":"template","image":{"digest":"sha256:'$(printf '0%.0s' {1..64})'"},"kind":"tool"}'
+# {"permissions":[{"events":["list"]}]}
+curl -sS -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' localhost:8080/mcp \
+  -d '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"me","version":"0"}}}'
+# data: {..."serverInfo":{"name":"diverge-ledger",...}}
+```
+
+`verify` and `read_ledger` work here. `export` and `export_logs` answer
+that the container proxy cannot be reached, and write nothing.
+
+### Still to test on a live Diverge 1.0.5 installation
+
+None of these has run yet:
+
+1. Build the image: `diverge run images build` (diverge-development §5),
+   and check `diverge run images read --info` shows the document.
+2. Make a tool template from it with `{}`, give a test agent the tool
+   (`agents edit`, §6), and check the tool starts: registration accepted,
+   prefix `diverge-ledger`, `permissions` on its list item show
+   `[{"events":["list"]}]`.
+3. `tools connect call-tool` `export`: records appended, the head moves;
+   a second `export` after an agent is messaged records the changed edge,
+   and one after an agent is deleted records an `absent` edge.
+4. `read_ledger`, then `diverge-ledger verify` the JSONL on another
+   machine under the public key.
+5. With `tool_logs` naming one tool: `export_logs` records its calls;
+   one not named is refused. With `"none"`, check the daemon refuses a
+   `logs` request outright (the program holds no grant).
+6. Mount a volume at `directory`, redeploy, and check the ledger continues
+   under the same key.
+7. Steps 7 to 9 of diverge-development (registry repository, trusted
+   publisher, release workflow) to publish at
+   `registry.diverge.network/<namespace>/diverge-ledger`. The workflow is
+   not in this repository yet.
 
 ## Limitations
 
 - `events list` and tool logs are recorded. Agent logs and command
   logs are not.
 - One signing key per ledger; no key rotation.
-- Not tested against a live daemon yet. The daemon path uses
-  `diverge-sdk` 1.0.4's own dial, handshake, `events list` and `logs` clients. The
+- Not tested against a live daemon yet, as a CLI or as a tool. The daemon path uses
+  `diverge-sdk` 1.0.5's own dial, handshake, `events list` and `logs` clients. The
   frame parsing, recording, chaining, signing and verification are tested
   with fixture frames in the form the CLI prints.
 - Verification is by this program only. The canonical form is simple

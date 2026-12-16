@@ -1,16 +1,15 @@
 //! `diverge-ledger`: export Diverge daemon events as a signed,
 //! hash-chained CloudEvents ledger, and verify one offline.
 
-use std::fs::{self, OpenOptions};
-use std::io::{BufRead, Write};
+use std::fs;
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use diverge_ledger::chain::Record;
 use diverge_ledger::daemon::{Item, Target};
 use diverge_ledger::frames::{self, Frame};
-use diverge_ledger::recorder::Recorder;
+use diverge_ledger::sink::{self, Sink};
 use diverge_ledger::{keys, verify};
 use tokio::sync::mpsc;
 
@@ -129,6 +128,12 @@ enum Command {
         #[arg(long)]
         until_stdin_eof: bool,
     },
+    /// Serve the Diverge tool: `POST /register` and MCP at `/mcp` on
+    /// 127.0.0.1:$PORT (8080 when unset). The tool image's entrypoint.
+    Serve,
+    /// Print the JSON Schema of the tool's arguments: the `schema` of the
+    /// image's `.diverge/DIVERGE.md`.
+    Schema,
     /// Verify a ledger offline: chain, signatures and standings.
     Verify {
         ledger: PathBuf,
@@ -142,60 +147,15 @@ enum Command {
 }
 
 fn now() -> String {
-    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    sink::now()
 }
 
 fn default_root() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join(".diverge")
 }
 
-/// A ledger open for appending.
-struct Sink {
-    path: PathBuf,
-    recorder: Recorder,
-    written: usize,
-}
-
-impl Sink {
-    fn append(&mut self, records: Vec<Record>) -> Result<(), String> {
-        if records.is_empty() {
-            return Ok(());
-        }
-        let mut file = OpenOptions::new().create(true).append(true).open(&self.path).map_err(|e| format!("{}: {e}", self.path.display()))?;
-        for record in &records {
-            let line = serde_json::to_string(record).map_err(|e| e.to_string())?;
-            writeln!(file, "{line}").map_err(|e| e.to_string())?;
-        }
-        file.sync_data().map_err(|e| e.to_string())?;
-        self.written += records.len();
-        Ok(())
-    }
-}
-
 fn open_sink(ledger: &Path, key_path: &Path, name: Option<String>, daemon_label: Option<&str>) -> Result<Sink, String> {
-    let key = keys::load(key_path)?;
-    let existing = if ledger.exists() { fs::read_to_string(ledger).map_err(|e| e.to_string())? } else { String::new() };
-    if existing.trim().is_empty() {
-        let name = name.ok_or("--name is required to create a ledger")?;
-        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.') {
-            return Err("--name: use letters, digits, '-', '_' or '.'".into());
-        }
-        let (recorder, genesis) = Recorder::create(&name, key, &now(), daemon_label)?;
-        let mut sink = Sink { path: ledger.into(), recorder, written: 0 };
-        sink.append(vec![genesis])?;
-        Ok(sink)
-    } else {
-        let records = verify::read_jsonl(&existing).map_err(|e| format!("the existing ledger does not read: {e}"))?;
-        let report = verify::verify(&records, Some(&keys::public_b64(&key.verifying_key())))
-            .map_err(|e| format!("the existing ledger does not verify, not appending: {e}"))?;
-        if let Some(name) = name
-            && name != report.ledger
-        {
-            return Err(format!("--name {name} is not the ledger's name {}", report.ledger));
-        }
-        let recorder = Recorder::resume(&report.ledger, key, &records)?;
-        Ok(Sink { path: ledger.into(), recorder, written: 0 })
-    }
+    sink::open(ledger, keys::load(key_path)?, name, daemon_label)
 }
 
 fn read_frames(from: &str) -> Result<Vec<Frame>, String> {
@@ -281,28 +241,7 @@ fn verify_cmd(ledger: &Path, pubkey: Option<String>, json: bool) -> Result<(), S
     let count = |s: diverge_ledger::chain::Standing| report.edges.values().filter(|e| e.standing == s).count();
     use diverge_ledger::chain::Standing::*;
     if json {
-        let edges: Vec<_> = report
-            .edges
-            .iter()
-            .map(|(id, e)| serde_json::json!({"edge": id, "standing": e.standing, "live": e.live, "count": e.event.count, "record": e.record_id}))
-            .collect();
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
-                "verified": true,
-                "ledger": report.ledger,
-                "records": report.records,
-                "key_id": report.key_id,
-                "public_key": report.public_key,
-                "trusted_key_checked": pubkey.is_some(),
-                "head": report.head,
-                "listings": report.listed,
-                "edges": edges,
-                "tool_calls": report.tool_calls,
-                "warnings": report.warnings,
-            }))
-            .unwrap()
-        );
+        println!("{}", serde_json::to_string_pretty(&verify::report_json(&report, pubkey.is_some())).unwrap());
     } else {
         println!("verified: ledger {}, {} records", report.ledger, report.records);
         println!("key:      {} ({}){}", report.key_id, report.public_key, if pubkey.is_some() { ", the trusted key" } else { "" });
@@ -334,7 +273,7 @@ fn verify_cmd(ledger: &Path, pubkey: Option<String>, json: bool) -> Result<(), S
     Ok(())
 }
 
-#[tokio::main(flavor = "current_thread")]
+#[tokio::main(flavor = "multi_thread")]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
     let result: Result<(), String> = async {
@@ -414,6 +353,11 @@ async fn main() -> ExitCode {
                 export_logs(ledger, key, name, daemon_label, body, from_frames, address, issuer, subject, root, include_content, watch, seconds, until_stdin_eof).await
             }
             Command::Verify { ledger, pubkey, json } => verify_cmd(&ledger, pubkey, json),
+            Command::Serve => diverge_ledger::server::serve().await,
+            Command::Schema => {
+                println!("{}", serde_json::to_string_pretty(&diverge_ledger::server::arguments::schema()).map_err(|e| e.to_string())?);
+                Ok(())
+            }
         }
     }
     .await;
