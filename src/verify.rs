@@ -613,3 +613,26 @@ fn logs_state(
     }
     Ok(logs)
 }
+
+/// A report as `verify --json` prints it, and the tool server's `verify`
+/// answers: `trusted_key_checked` says whether a trusted key was given.
+pub fn report_json(report: &Report, trusted_key_checked: bool) -> serde_json::Value {
+    let edges: Vec<_> = report
+        .edges
+        .iter()
+        .map(|(id, e)| serde_json::json!({"edge": id, "standing": e.standing, "live": e.live, "count": e.event.count, "record": e.record_id}))
+        .collect();
+    serde_json::json!({
+        "verified": true,
+        "ledger": report.ledger,
+        "records": report.records,
+        "key_id": report.key_id,
+        "public_key": report.public_key,
+        "trusted_key_checked": trusted_key_checked,
+        "head": report.head,
+        "listings": report.listed,
+        "edges": edges,
+        "tool_calls": report.tool_calls,
+        "warnings": report.warnings,
+    })
+}

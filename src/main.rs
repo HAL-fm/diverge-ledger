@@ -129,6 +129,12 @@ enum Command {
         #[arg(long)]
         until_stdin_eof: bool,
     },
+    /// Serve the Diverge tool: `POST /register` and MCP at `/mcp` on
+    /// 127.0.0.1:$PORT (8080 when unset). The tool image's entrypoint.
+    Serve,
+    /// Print the JSON Schema of the tool's arguments: the `schema` of the
+    /// image's `.diverge/DIVERGE.md`.
+    Schema,
     /// Verify a ledger offline: chain, signatures and standings.
     Verify {
         ledger: PathBuf,
@@ -413,7 +419,7 @@ fn verify_cmd(ledger: &Path, pubkey: Option<String>, json: bool) -> Result<(), S
     Ok(())
 }
 
-#[tokio::main(flavor = "current_thread")]
+#[tokio::main(flavor = "multi_thread")]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
     let result: Result<(), String> = async {
@@ -513,6 +519,15 @@ async fn main() -> ExitCode {
                     until_stdin_eof,
                 )
                 .await
+            }
+            Command::Serve => diverge_ledger::server::serve().await,
+            Command::Schema => {
+                let schema = diverge_ledger::server::arguments::schema();
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&schema).map_err(|e| e.to_string())?
+                );
+                Ok(())
             }
             Command::Verify {
                 ledger,

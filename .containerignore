@@ -1,0 +1,7 @@
+target
+.git
+.github
+examples
+tests
+tool
+*-prompt.md
