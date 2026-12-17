@@ -1,0 +1,55 @@
+# Signs `docker` in to registry.diverge.network as this GitHub
+# repository, with no secret.
+#
+# The registry repository lists this GitHub repository as a publisher,
+# so a run proves which repository it is:
+#
+# 1. GitHub signs the run a token saying which repository it is, made
+#    out to identity.diverge.network. The job needs `id-token: write`.
+# 2. identity.diverge.network exchanges it for a publisher token, good
+#    for an hour.
+# 3. `docker login`, as the user `diverge`, with that.
+
+name: Sign in to the Diverge registry
+description: Signs docker in to registry.diverge.network as this GitHub repository, by a publisher token.
+
+inputs:
+  registry:
+    description: The registry's host.
+    default: registry.diverge.network
+  identity:
+    description: Where identity.diverge.network is.
+    default: https://identity.diverge.network
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        REGISTRY: ${{ inputs.registry }}
+        IDENTITY: ${{ inputs.identity }}
+      run: |
+        set -euo pipefail
+        if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+          echo "::error::the job has no \`id-token: write\` permission, so GitHub signs it no token"
+          exit 1
+        fi
+        # 1. GitHub's token for this run, made out to identity.
+        github=$(curl --fail --silent --show-error \
+          --header "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+          "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$IDENTITY" | jq --raw-output .value)
+        # 2. Exchanged for a publisher token.
+        answer=$(curl --silent --show-error --request POST "$IDENTITY/token" \
+          --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" \
+          --data-urlencode "client_id=diverge" \
+          --data-urlencode "subject_token=$github" \
+          --data-urlencode "subject_token_type=urn:ietf:params:oauth:token-type:jwt" \
+          --data-urlencode "audience=https://$REGISTRY")
+        publisher=$(jq --raw-output '.access_token // empty' <<< "$answer")
+        if [ -z "$publisher" ]; then
+          echo "::error::identity.diverge.network answered no publisher token: $(jq --compact-output '{error, error_description}' <<< "$answer")"
+          exit 1
+        fi
+        echo "::add-mask::$publisher"
+        # 3. The registry, as the publisher.
+        docker login "$REGISTRY" --username diverge --password-stdin <<< "$publisher"
