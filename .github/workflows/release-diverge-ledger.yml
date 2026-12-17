@@ -1,0 +1,40 @@
+# Releases the diverge-ledger image to registry.diverge.network, by hand:
+# Actions, this workflow, Run workflow (or `gh workflow run release-diverge-ledger.yml`).
+#
+# Copied from Diverge's release-NAME.yml
+# (diverge-skills/diverge-development/assets/github/workflows/release-NAME.yml):
+#
+#   NAME        diverge-ledger   the registry repository's name
+#   FOLDER      .                holds the image's Cargo.toml and Containerfile
+#   NAMESPACE   joeberg          the registry namespace: the username of the
+#                                   identity.diverge.network account that owns the
+#                                   registry repository
+#
+#
+# Before the first run, the registry repository must exist (public), with this
+# GitHub repository added as its trusted publisher. See README, "Release".
+#
+# The image's version is the `version` of Cargo.toml (repository root). It is
+# tagged with that and with `latest`. What a release does is release-image.yml.
+
+name: release diverge-ledger
+
+on:
+  workflow_dispatch:
+
+# One release of this image at a time, and none cut short.
+concurrency:
+  group: release-diverge-ledger
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write   # GitHub signs the run the token it publishes by
+
+jobs:
+  release:
+    uses: ./.github/workflows/release-image.yml
+    with:
+      image: diverge-ledger
+      folder: "."
+      namespace: joeberg  # identity.diverge.network username
