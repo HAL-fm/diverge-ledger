@@ -420,7 +420,34 @@ None of these has run yet:
    publisher, release workflow) to publish at
    `registry.diverge.network/joeberg/diverge-ledger` (namespace `joeberg`,
    registry repository `diverge-ledger`, workflow `FOLDER` `.`). The
-   workflow is not in this repository yet.
+   workflow is in this repository; see "Release" below.
+
+### Release
+
+Releases go to `registry.diverge.network/joeberg/diverge-ledger` as one
+multi-platform image (`linux/amd64` and `linux/arm64`), by hand only
+(`workflow_dispatch`; no tag or push publishes), through a registry trusted
+publisher with GitHub OIDC (`id-token: write`). No registry secret is stored
+here. The workflows are Diverge's own, from
+`diverge-skills/diverge-development/assets/github/`, the same ones
+local-llm-keyring uses:
+
+| file | what it is |
+|---|---|
+| `.github/workflows/release-diverge-ledger.yml` | run by hand; names the image, its folder (`.`) and the namespace (`joeberg`) |
+| `.github/workflows/release-image.yml` | the release itself: version, build per platform, publish |
+| `.github/actions/sign-in/action.yml` | signs `docker` in to the registry as this repository |
+| `.github/scripts/diverge_version.py` | reads the Diverge version the image is built for from `diverge-sdk` |
+
+A release tags `:<version>` (the `version` in `Cargo.toml`) and `:latest`,
+and states `diverge_version` as the exact `diverge-sdk` version (`1.0.5`).
+
+One-time setup, by the owner of the `joeberg` namespace: create the public
+registry repository `joeberg/diverge-ledger`, and add this GitHub repository
+as its trusted publisher by its numeric ids
+(`gh api repos/HAL-fm/diverge-ledger --jq '{owner_id: .owner.id, repository_id: .id}'`).
+Then each release: raise `version` in `Cargo.toml`, commit `Cargo.lock`, and
+`gh workflow run release-diverge-ledger.yml`.
 
 ## Limitations
 
