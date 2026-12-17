@@ -4,9 +4,12 @@
 
 A provenance ledger for [Diverge](https://github.com/divergenetwork/Diverge)
 daemon events and tool logs: it exports them as [CloudEvents 1.0](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md),
-hash-chains them, and signs each record, so anyone you give the ledger and
-the public key to can check it offline, without the daemon and without
-trusting whoever sent the file.
+hash-chains them, and signs each record, so anyone you give the ledger to
+can check it offline, without the daemon. A ledger proves its history was
+not changed after signing **by anyone without the signing key**. Its keeper,
+or whoever controls the volume the key lives on, can rewrite or cut it short
+and re-sign. To bind them, publish the public key and the head hash
+somewhere they cannot rewrite.
 
 Status: early (0.1.0). Built against Diverge 1.0.5 (`diverge-sdk` pinned
 to `=1.0.5`), and exercised against a live daemon: a 50-record ledger over
@@ -47,7 +50,8 @@ The graph is the daemon's own record. It carries no hashes and no
 signatures, and whoever administers the daemon's database can change it.
 `diverge-ledger` does not change that. It adds a second record, kept
 outside the daemon, of what the daemon *reported* and when this tool saw
-it, in a form a third party can check for tampering.
+it, in a form a third party can check for tampering by anyone who does not
+hold the ledger's signing key (see [Trust model](#trust-model)).
 
 ## Design
 
@@ -240,6 +244,15 @@ What a verified ledger proves:
 
 What it does not prove:
 
+- **That the keeper did not rewrite it.** Integrity holds against everyone
+  but the key holder. Whoever holds the signing key (in the tool image,
+  whoever controls the volume at `directory`) can rewrite any record, re-sign
+  every record after it, and the result verifies. The only way to bind the
+  keeper is out of band: publish the public key, and from time to time the
+  head hash and record count, somewhere the keeper cannot rewrite (a signed
+  note, a public timestamp, a commit in a repository others mirror). A
+  verifier that takes the key from the same place as the ledger, such as a
+  `read_ledger` answer, learns that the ledger is consistent, not who wrote it.
 - **That the daemon told the truth.** The ledger records what the daemon
   reported to this client. A daemon that lies, or leaves edges out, gives
   a faithfully signed record of the lie. The ledger makes later changes
@@ -306,7 +319,7 @@ loopback, at `$PORT` or 8080, answering the container contract.
 | MCP tool | what it does | needs the daemon |
 |---|---|---|
 | `verify` | Chain, signatures and standings of a ledger: the tool's own (no parameters), or JSONL passed as `ledger`, under `public_key` (base64) when given. A ledger that fails answers `{"verified": false, "error": …}`. | no |
-| `export` | One complete `events list` (optional `body`, the request as `diverge run events list` takes it) into the tool's ledger; edges no longer listed are recorded `absent`. Never held open. | yes |
+| `export` | One complete `events list` (optional `body`, the request as `diverge run events list` takes it) into the tool's ledger; edges no longer listed are recorded `absent`. Pass no filter in 0.1: see [Absent and filtered listings](#absent-and-filtered-listings). Never held open. | yes |
 | `export_logs` | One tool's log (`tool`: `{"template":…,"owner":…}`) into the ledger, each entry once, digests only unless `include_content`. Only tools `tool_logs` names. | yes |
 | `read_ledger` | A page of records as JSONL (`offset`, `limit` up to 5000), with the public key and key id, to verify anywhere. | no |
 
@@ -346,8 +359,20 @@ contract allows:
   (an agent with the example `alarm` tool, say) for a steady record.
 - The key and the ledger live in the `directory` argument. Without a volume
   mounted there, a redeployed container starts a new ledger under a new
-  key. The key never leaves the container; only its public half is given
-  out.
+  key. The tool gives out only the key's public half, but the key is a file
+  in `directory`, readable by whoever controls that volume or the provider
+  host. A public key read through `read_ledger` proves integrity only, not
+  authorship: publish it elsewhere and verify against that copy.
+
+### Who gets the tools
+
+Every agent that declares this tool is served all four of its MCP tools, and
+can read everything the tool can: `export` followed by `read_ledger` hands
+it the **whole event graph** of the daemon (who talked to whom, for every
+account and agent), and `export_logs` hands it every tool log `tool_logs`
+names, whether or not that agent could read them itself. Declare it only on
+agents you would let read all of that. Limiting `export` and `read_ledger`
+to clients is planned for 0.2.
 
 ### Arguments
 
@@ -360,6 +385,13 @@ All optional; `{}` is a whole template. None is a credential.
 | `directory` | `/var/lib/diverge-ledger` | Holds `ledger.jsonl` and `ledger.key`. Mount a volume here. |
 | `tool_logs` | `"none"` | `"none"`, `"any"`, or a list of `{"template":…,"owner":…}`. Sets the `logs` grant. |
 | `include_content` | `false` | Record tool-log content, not only digests. |
+
+**Do not point `tool_logs` at a tool that takes credentials as arguments**
+(a keyring's `set_api_key`, say) with `include_content: true`. The daemon's
+tool log keeps a call's arguments as they were sent, so the credential would
+be copied in clear into a ledger meant to be handed out. Even with the
+default digests, a SHA-256 of a key lets anyone who has a guess confirm it.
+Leave such tools out of `tool_logs`.
 
 ### The image
 
@@ -421,6 +453,46 @@ None of these has run yet:
    `registry.diverge.network/joeberg/diverge-ledger` (namespace `joeberg`,
    registry repository `diverge-ledger`, workflow `FOLDER` `.`). The
    workflow is not in this repository yet.
+
+## Absent and filtered listings
+
+`absent` means "the ledger held this edge as live, and a complete listing
+did not include it". That is only true of an **unfiltered** listing. In 0.1,
+both `export` (its `body`) and the CLI (`--body`, live or `--from-frames`)
+take any `events list` request, filter included, and still record every
+live edge the filtered listing left out as `absent`, which verifies but is
+false. Do not pass a filtered request in 0.1; use the default `{}`. Refusing
+a filter, or not recording `absent` for one, is planned for 0.2.
+
+## Known limitations (planned for 0.2)
+
+- **A torn last line after a crash.** Records are appended line by line. A
+  crash in the middle of a write leaves a partial last line, after which the
+  ledger does not read and nothing more is appended to it until that line is
+  removed by hand. Planned: drop and record an unparseable final line on
+  open, or append each batch in one write.
+- **No lock for concurrent CLI writers.** The tool server writes under one
+  lock, but two CLI processes recording into the same file both append from
+  the same head and fork the chain, which then fails to verify. Run one
+  writer per ledger file. Planned: `flock` in the CLI.
+- **No key continuity.** There is no key rotation, and a lost key ends that
+  ledger. A new key starts a new genesis with nothing linking it to the old
+  ledger, so a reader cannot tell a fresh start from an abandoned ledger.
+  Planned: an optional link to the previous key and head in the genesis.
+- **Unsalted content digests.** Tool-log content is recorded as a plain
+  SHA-256 of its canonical JSON. A SHA-256 is not a secret: short or
+  guessable values (a model name, yes or no, a key someone suspects) can be
+  confirmed by guessing.
+- **Timestamps are the keeper's clock.** Event records carry the time this
+  program saw them, by the clock of the machine or container it runs on, so
+  the keeper can set them as freely as it can rewrite the ledger.
+- **Who gets the tools.** Every agent that declares the tool image can read
+  the whole event graph and the tool logs `tool_logs` names (see
+  [Who gets the tools](#who-gets-the-tools)). Planned: limit `export` and
+  `read_ledger` to clients, by the caller the daemon attests.
+- **`absent` on filtered listings** (see
+  [Absent and filtered listings](#absent-and-filtered-listings)). Planned:
+  refuse a filter, or record no `absent` for one.
 
 ## Limitations
 
