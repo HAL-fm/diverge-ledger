@@ -196,6 +196,10 @@ struct Sink {
     path: PathBuf,
     recorder: Recorder,
     written: usize,
+    /// Held for as long as the sink lives: one writer at a time, so two
+    /// processes cannot both resume at the same sequence number and append a
+    /// record the chain will not verify.
+    _lock: std::fs::File,
 }
 
 impl Sink {
@@ -225,6 +229,22 @@ fn open_sink(
     daemon_label: Option<&str>,
 ) -> Result<Sink, String> {
     let key = keys::load(key_path)?;
+
+    // One writer at a time. The lock is taken before the existing records are
+    // read, because the sequence number and the previous hash both come from
+    // them: two writers reading at once would each append the same sequence
+    // and the chain would no longer verify. The lock file lives beside the
+    // ledger and is released when the Sink is dropped.
+    let lock_path = ledger.with_extension("lock");
+    let lock = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|e| format!("{}: {e}", lock_path.display()))?;
+    lock.lock()
+        .map_err(|e| format!("could not lock {}: {e}", lock_path.display()))?;
+
     let existing = if ledger.exists() {
         fs::read_to_string(ledger).map_err(|e| e.to_string())?
     } else {
@@ -244,6 +264,7 @@ fn open_sink(
             path: ledger.into(),
             recorder,
             written: 0,
+            _lock: lock,
         };
         sink.append(vec![genesis])?;
         Ok(sink)
@@ -265,6 +286,7 @@ fn open_sink(
             path: ledger.into(),
             recorder,
             written: 0,
+            _lock: lock,
         })
     }
 }
