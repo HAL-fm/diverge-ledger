@@ -114,6 +114,30 @@ impl Recorder {
         Ok(record)
     }
 
+    /// Sign one client action into the chain.
+    ///
+    /// This is the one record the ledger makes from something other than a
+    /// daemon frame: the caller states what was done, and it is sealed like any
+    /// other record, so it cannot be altered or removed without breaking the
+    /// chain. `data` must carry `action`, `participant`, `participantId` and
+    /// `consentBasis`; `verify` refuses an action record without them.
+    pub fn append_action(
+        &mut self,
+        time: &str,
+        resource: &str,
+        data: serde_json::Value,
+    ) -> Result<Record, String> {
+        let record = chain::action(
+            &self.ledger,
+            self.next_seq,
+            &self.prev_hash,
+            time,
+            resource,
+            data,
+        );
+        self.seal(record)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn edge_record(
         &mut self,

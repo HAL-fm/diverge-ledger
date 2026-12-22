@@ -85,6 +85,39 @@ enum Command {
         new_listing: bool,
     },
 
+    /// Sign one action into LEDGER: something a client did (a person or an
+    /// agent acting through a console), recorded in the same chain as the
+    /// daemon's edges. The content comes from the caller, not from a daemon.
+    Append {
+        /// The ledger file (JSONL). Must exist: this continues a ledger.
+        #[arg(long)]
+        ledger: PathBuf,
+        /// The ledger signing key.
+        #[arg(long)]
+        key: PathBuf,
+        /// What was acted on: a URI, e.g. `mesh://factory` or `portal://cards/card-ledger`.
+        #[arg(long)]
+        resource: String,
+        /// The verb, e.g. `open`, `deploy`, `approve`.
+        #[arg(long)]
+        action: String,
+        /// `human`, `agent`, `process` or `wasm_module`.
+        #[arg(long)]
+        participant: String,
+        /// Who: an account subject, `local-user`, an agent name.
+        #[arg(long)]
+        participant_id: String,
+        /// `explicit_user_action`, `delegated_policy`, `system_bootstrap` or `revoked`.
+        #[arg(long)]
+        consent: String,
+        /// The digest of the content the action touched, if it had one.
+        #[arg(long)]
+        content_digest: Option<String>,
+        /// Extra facts, as a JSON object.
+        #[arg(long)]
+        metadata: Option<String>,
+    },
+
     /// Record one tool's log into LEDGER: from a daemon, or from printed
     /// "logs" frames (--from-frames). Arguments, results and other
     /// content are left out and only their digests recorded, unless
@@ -357,6 +390,7 @@ fn verify_cmd(ledger: &Path, pubkey: Option<String>, json: bool) -> Result<(), S
                 "listings": report.listed,
                 "edges": edges,
                 "tool_calls": report.tool_calls,
+                "actions": report.actions,
                 "warnings": report.warnings,
             }))
             .unwrap()
@@ -486,6 +520,45 @@ async fn main() -> ExitCode {
                 );
                 Ok(())
             }
+            Command::Append {
+                ledger,
+                key,
+                resource,
+                action,
+                participant,
+                participant_id,
+                consent,
+                content_digest,
+                metadata,
+            } => {
+                let mut data = serde_json::json!({
+                    "resource": resource.clone(),
+                    "action": action,
+                    "participant": participant,
+                    "participantId": participant_id,
+                    "consentBasis": consent,
+                });
+                if let Some(digest) = content_digest {
+                    data["contentDigest"] = serde_json::Value::String(digest);
+                }
+                if let Some(text) = metadata {
+                    let parsed: serde_json::Value = serde_json::from_str(&text)
+                        .map_err(|e| format!("--metadata is not JSON: {e}"))?;
+                    data["metadata"] = parsed;
+                }
+
+                let mut sink = open_sink(&ledger, &key, None, None)?;
+                let record = sink.recorder.append_action(&now(), &resource, data)?;
+                let id = record.id.clone();
+                let seq = record.ledgerseq;
+                sink.append(vec![record])?;
+                println!(
+                    "appended {id} at seq {seq}, signed, to {}",
+                    ledger.display()
+                );
+                Ok(())
+            }
+
             Command::ExportLogs {
                 ledger,
                 key,
