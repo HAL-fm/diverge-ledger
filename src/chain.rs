@@ -215,6 +215,29 @@ pub fn edge(
     )
 }
 
+/// A record of something a client did: a person or an agent acting through a
+/// console, signed into the same chain as the daemon's edges. The daemon never
+/// saw it, so it is not an edge and has no standing; it is the caller's side of
+/// the story, and it is sealed like anything else.
+pub fn action(
+    ledger: &str,
+    seq: u64,
+    prev: &str,
+    time: &str,
+    resource: &str,
+    data: Value,
+) -> Record {
+    base(
+        ledger,
+        seq,
+        prev,
+        "action",
+        Some(resource.to_string()),
+        time,
+        data,
+    )
+}
+
 /// The daemon said the listing is whole.
 pub fn listed(ledger: &str, seq: u64, prev: &str, time: &str) -> Record {
     base(

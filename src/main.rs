@@ -85,6 +85,39 @@ enum Command {
         new_listing: bool,
     },
 
+    /// Sign one action into LEDGER: something a client did (a person or an
+    /// agent acting through a console), recorded in the same chain as the
+    /// daemon's edges. The content comes from the caller, not from a daemon.
+    Append {
+        /// The ledger file (JSONL). Must exist: this continues a ledger.
+        #[arg(long)]
+        ledger: PathBuf,
+        /// The ledger signing key.
+        #[arg(long)]
+        key: PathBuf,
+        /// What was acted on: a URI, e.g. `mesh://factory` or `portal://cards/card-ledger`.
+        #[arg(long)]
+        resource: String,
+        /// The verb, e.g. `open`, `deploy`, `approve`.
+        #[arg(long)]
+        action: String,
+        /// `human`, `agent`, `process` or `wasm_module`.
+        #[arg(long)]
+        participant: String,
+        /// Who: an account subject, `local-user`, an agent name.
+        #[arg(long)]
+        participant_id: String,
+        /// `explicit_user_action`, `delegated_policy`, `system_bootstrap` or `revoked`.
+        #[arg(long)]
+        consent: String,
+        /// The digest of the content the action touched, if it had one.
+        #[arg(long)]
+        content_digest: Option<String>,
+        /// Extra facts, as a JSON object.
+        #[arg(long)]
+        metadata: Option<String>,
+    },
+
     /// Record one tool's log into LEDGER: from a daemon, or from printed
     /// "logs" frames (--from-frames). Arguments, results and other
     /// content are left out and only their digests recorded, unless
@@ -163,6 +196,10 @@ struct Sink {
     path: PathBuf,
     recorder: Recorder,
     written: usize,
+    /// Held for as long as the sink lives: one writer at a time, so two
+    /// processes cannot both resume at the same sequence number and append a
+    /// record the chain will not verify.
+    _lock: std::fs::File,
 }
 
 impl Sink {
@@ -192,6 +229,22 @@ fn open_sink(
     daemon_label: Option<&str>,
 ) -> Result<Sink, String> {
     let key = keys::load(key_path)?;
+
+    // One writer at a time. The lock is taken before the existing records are
+    // read, because the sequence number and the previous hash both come from
+    // them: two writers reading at once would each append the same sequence
+    // and the chain would no longer verify. The lock file lives beside the
+    // ledger and is released when the Sink is dropped.
+    let lock_path = ledger.with_extension("lock");
+    let lock = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|e| format!("{}: {e}", lock_path.display()))?;
+    lock.lock()
+        .map_err(|e| format!("could not lock {}: {e}", lock_path.display()))?;
+
     let existing = if ledger.exists() {
         fs::read_to_string(ledger).map_err(|e| e.to_string())?
     } else {
@@ -211,6 +264,7 @@ fn open_sink(
             path: ledger.into(),
             recorder,
             written: 0,
+            _lock: lock,
         };
         sink.append(vec![genesis])?;
         Ok(sink)
@@ -232,6 +286,7 @@ fn open_sink(
             path: ledger.into(),
             recorder,
             written: 0,
+            _lock: lock,
         })
     }
 }
@@ -357,6 +412,7 @@ fn verify_cmd(ledger: &Path, pubkey: Option<String>, json: bool) -> Result<(), S
                 "listings": report.listed,
                 "edges": edges,
                 "tool_calls": report.tool_calls,
+                "actions": report.actions,
                 "warnings": report.warnings,
             }))
             .unwrap()
@@ -486,6 +542,45 @@ async fn main() -> ExitCode {
                 );
                 Ok(())
             }
+            Command::Append {
+                ledger,
+                key,
+                resource,
+                action,
+                participant,
+                participant_id,
+                consent,
+                content_digest,
+                metadata,
+            } => {
+                let mut data = serde_json::json!({
+                    "resource": resource.clone(),
+                    "action": action,
+                    "participant": participant,
+                    "participantId": participant_id,
+                    "consentBasis": consent,
+                });
+                if let Some(digest) = content_digest {
+                    data["contentDigest"] = serde_json::Value::String(digest);
+                }
+                if let Some(text) = metadata {
+                    let parsed: serde_json::Value = serde_json::from_str(&text)
+                        .map_err(|e| format!("--metadata is not JSON: {e}"))?;
+                    data["metadata"] = parsed;
+                }
+
+                let mut sink = open_sink(&ledger, &key, None, None)?;
+                let record = sink.recorder.append_action(&now(), &resource, data)?;
+                let id = record.id.clone();
+                let seq = record.ledgerseq;
+                sink.append(vec![record])?;
+                println!(
+                    "appended {id} at seq {seq}, signed, to {}",
+                    ledger.display()
+                );
+                Ok(())
+            }
+
             Command::ExportLogs {
                 ledger,
                 key,

@@ -90,6 +90,7 @@ Each ledger is a JSONL file: one CloudEvent per line.
 | `…ledger.edge.absent` | `absent` | a fresh complete listing no longer has an edge the ledger held as live: it went while nothing was watching |
 | `…ledger.listed` | | the daemon said the listing is whole |
 | `…ledger.closed` | | the export ended, with why |
+| `…ledger.action` | | something a client did — a person or an agent through a console — stated by the caller, not observed from a daemon |
 
 The genesis's `daemon` label is `--daemon-label`, which is optional and
 written only there. Without it the genesis records `"daemon": null`, so
@@ -135,6 +136,13 @@ diverge-ledger export --ledger demo.jsonl --key ledger.key --name demo \
 # 2b. From frames printed by the CLI, or captured earlier:
 diverge run events list --watch | diverge-ledger export --ledger demo.jsonl \
   --key ledger.key --name demo --from-frames -
+
+# 2c. A client's own action, signed into the same chain. This is the one
+#     record the ledger makes from something other than a daemon frame:
+#     the caller states what was done and where.
+diverge-ledger append --ledger demo.jsonl --key ledger.key \
+  --resource mesh://ledger --action open \
+  --participant human --participant-id local-user --consent explicit_user_action
 
 # 3. Verify offline, anywhere, with the published public key
 diverge-ledger verify demo.jsonl --pubkey <base64 public key>

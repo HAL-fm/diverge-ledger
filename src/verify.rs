@@ -81,6 +81,17 @@ impl fmt::Display for VerifyError {
     }
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
+pub struct ActionLine {
+    pub record: String,
+    pub resource: String,
+    pub action: String,
+    pub participant: String,
+    pub participant_id: String,
+    pub consent: String,
+    pub at: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct Report {
     pub records: usize,
@@ -91,6 +102,7 @@ pub struct Report {
     pub head: String,
     pub edges: BTreeMap<u64, EdgeState>,
     pub tool_calls: Vec<ToolCall>,
+    pub actions: Vec<ActionLine>,
     pub warnings: Vec<String>,
     pub listed: usize,
 }
@@ -244,9 +256,49 @@ pub fn verify(records: &[Record], trusted: Option<&str>) -> Result<Report, Verif
         head: prev,
         edges: state.edges,
         tool_calls: state.tool_calls,
+        actions: actions_of(records),
         warnings,
         listed,
     })
+}
+
+/// The action records, in the order the chain holds them: what people and
+/// agents did, as opposed to what the daemon saw.
+fn actions_of(records: &[Record]) -> Vec<ActionLine> {
+    let kind = format!("{}action", chain::TYPE_PREFIX);
+    records
+        .iter()
+        .filter(|record| record.kind == kind)
+        .map(|record| ActionLine {
+            record: record.id.clone(),
+            resource: record.subject.clone().unwrap_or_default(),
+            action: record
+                .data
+                .get("action")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            participant: record
+                .data
+                .get("participant")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            participant_id: record
+                .data
+                .get("participantId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            consent: record
+                .data
+                .get("consentBasis")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            at: record.time.clone(),
+        })
+        .collect()
 }
 
 fn check_standing(
@@ -258,6 +310,17 @@ fn check_standing(
     let suffix = record.kind.strip_prefix(chain::TYPE_PREFIX).unwrap_or("");
     if suffix.starts_with("tool_log.") {
         return check_tool_log(index, record, suffix, state, warnings);
+    }
+    if suffix == "action" {
+        for field in ["action", "participant", "participantId", "consentBasis"] {
+            if record.data.get(field).and_then(Value::as_str).is_none() {
+                return Err(fail(index, format!("an action record without {field}")));
+            }
+        }
+        if record.subject.is_none() {
+            return Err(fail(index, "an action record without the resource it names"));
+        }
+        return Ok(());
     }
     if !suffix.starts_with("edge.") {
         return match suffix {
